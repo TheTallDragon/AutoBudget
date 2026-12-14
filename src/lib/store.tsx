@@ -5,14 +5,15 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
 
 import { colors } from '../theme';
 import { todayISO } from './dates';
 import { CURRENCIES } from './money';
-import { advanceDate } from './recurring';
+import { advanceDate, dueDates } from './recurring';
 import {
   DEFAULT_SETTINGS,
   type CurrencyCode,
@@ -154,12 +155,47 @@ function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** One entry for every recurring payment whose due day has come, up to `today`. */
+function postDueRecurring(
+  list: Recurring[],
+  today: string
+): { recurring: Recurring[]; txs: Tx[] } {
+  const now = Date.now();
+  const created: Tx[] = [];
+  const updated = list.map((item) => {
+    const { dates, nextDate } = dueDates(item, today);
+    if (dates.length === 0) {
+      return item;
+    }
+    dates.forEach((date, index) => {
+      created.push({
+        id: `${makeId()}-${index}`,
+        type: item.type,
+        amount: item.amount,
+        categoryId: item.categoryId,
+        note: item.name,
+        date,
+        createdAt: now,
+        source: 'recurring',
+      });
+    });
+    return { ...item, nextDate };
+  });
+  return { recurring: updated, txs: created };
+}
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [txs, setTxs] = useState<Tx[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [recurring, setRecurring] = useState<Recurring[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
+  // Latest txs and recurring lists, so logging and settling always see fresh data.
+  const latest = useRef<{ txs: Tx[]; recurring: Recurring[] }>({ txs: [], recurring: [] });
+
+  useEffect(() => {
+    latest.current = { txs, recurring };
+  }, [txs, recurring]);
 
   useEffect(() => {
     let cancelled = false;
@@ -173,10 +209,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ]);
         const read = (key: string): string | null =>
           entries.find(([entryKey]) => entryKey === key)?.[1] ?? null;
+        const savedTxs = sortTxs(readList(read(TX_KEY), isTx));
+        const savedRecurring = readList(read(RECURRING_KEY), isRecurring);
+        // Log recurring payments that became due while the app was closed.
+        const settled = postDueRecurring(savedRecurring, todayISO());
+        const loadedTxs = sortTxs([...settled.txs, ...savedTxs]);
         if (!cancelled) {
-          setTxs(sortTxs(readList(read(TX_KEY), isTx)));
+          latest.current = { txs: loadedTxs, recurring: settled.recurring };
+          setTxs(loadedTxs);
           setSettings(readSettings(read(SETTINGS_KEY)));
-          setRecurring(readList(read(RECURRING_KEY), isRecurring));
+          setRecurring(settled.recurring);
           setStatements(readList(read(STATEMENTS_KEY), isStatement));
         }
       } catch {
@@ -213,6 +255,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.setItem(STATEMENTS_KEY, JSON.stringify(statements)).catch(() => {});
   }, [statements, ready]);
 
+  /** Log recurring payments that have become due since the last check. */
+  const settle = useCallback(() => {
+    const current = latest.current;
+    const settled = postDueRecurring(current.recurring, todayISO());
+    if (settled.txs.length === 0) {
+      return;
+    }
+    const nextTxs = sortTxs([...settled.txs, ...current.txs]);
+    latest.current = { txs: nextTxs, recurring: settled.recurring };
+    setTxs(nextTxs);
+    setRecurring(settled.recurring);
+  }, []);
+
+  // Check when the app comes back to the screen and when the day changes while it is open.
+  useEffect(() => {
+    if (!ready) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        settle();
+      }
+    });
+    const timer = setInterval(settle, 60_000);
+    return () => {
+      subscription.remove();
+      clearInterval(timer);
+    };
+  }, [ready, settle]);
+
   const addTx = useCallback((input: NewTx) => {
     const tx: Tx = { ...input, id: makeId(), createdAt: Date.now() };
     setTxs((list) => sortTxs([tx, ...list]));
@@ -241,38 +311,66 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
-  const addRecurring = useCallback((input: NewRecurring) => {
-    setRecurring((list) => [...list, { ...input, id: makeId() }]);
+  // Save a changed recurring list, and log entries for items due on or before today.
+  const applyRecurring = useCallback((list: Recurring[], baseTxs: Tx[]) => {
+    const settled = postDueRecurring(list, todayISO());
+    const nextTxs = settled.txs.length > 0 ? sortTxs([...settled.txs, ...baseTxs]) : baseTxs;
+    latest.current = { txs: nextTxs, recurring: settled.recurring };
+    if (settled.txs.length > 0) {
+      setTxs(nextTxs);
+    }
+    setRecurring(settled.recurring);
   }, []);
 
-  const updateRecurring = useCallback((id: string, input: NewRecurring) => {
-    setRecurring((list) => list.map((item) => (item.id === id ? { ...item, ...input } : item)));
-  }, []);
+  const addRecurring = useCallback(
+    (input: NewRecurring) => {
+      const current = latest.current;
+      applyRecurring([...current.recurring, { ...input, id: makeId() }], current.txs);
+    },
+    [applyRecurring]
+  );
+
+  const updateRecurring = useCallback(
+    (id: string, input: NewRecurring) => {
+      const current = latest.current;
+      const list = current.recurring.map((item) =>
+        item.id === id ? { ...item, ...input } : item
+      );
+      applyRecurring(list, current.txs);
+    },
+    [applyRecurring]
+  );
 
   const deleteRecurring = useCallback((id: string) => {
-    setRecurring((list) => list.filter((item) => item.id !== id));
+    const current = latest.current;
+    const next = current.recurring.filter((item) => item.id !== id);
+    latest.current = { txs: current.txs, recurring: next };
+    setRecurring(next);
   }, []);
 
   const markRecurringPaid = useCallback((id: string) => {
-    setRecurring((list) =>
-      list.map((item) => {
-        if (item.id !== id) {
-          return item;
-        }
-        const tx: Tx = {
-          id: makeId(),
-          type: item.type,
-          amount: item.amount,
-          categoryId: item.categoryId,
-          note: item.name,
-          date: todayISO(),
-          createdAt: Date.now(),
-          source: 'recurring',
-        };
-        setTxs((current) => sortTxs([tx, ...current]));
-        return { ...item, nextDate: advanceDate(item.nextDate, item.frequency) };
-      })
+    const current = latest.current;
+    const target = current.recurring.find((item) => item.id === id);
+    if (!target) {
+      return;
+    }
+    const tx: Tx = {
+      id: makeId(),
+      type: target.type,
+      amount: target.amount,
+      categoryId: target.categoryId,
+      note: target.name,
+      date: todayISO(),
+      createdAt: Date.now(),
+      source: 'recurring',
+    };
+    const nextTxs = sortTxs([tx, ...current.txs]);
+    const nextRecurring = current.recurring.map((item) =>
+      item.id === id ? { ...item, nextDate: advanceDate(item.nextDate, item.frequency) } : item
     );
+    latest.current = { txs: nextTxs, recurring: nextRecurring };
+    setTxs(nextTxs);
+    setRecurring(nextRecurring);
   }, []);
 
   const setBudget = useCallback((minor: number) => {

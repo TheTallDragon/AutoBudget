@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import logo from '../../../assets/logo.png';
 import { TransactionRow } from '../../components/TransactionRow';
 import {
   Card,
@@ -94,9 +95,7 @@ export default function HomeScreen() {
     >
       <View style={styles.header}>
         <View style={styles.brand}>
-          <View style={styles.logo}>
-            <Text style={styles.logoMark}>A</Text>
-          </View>
+          <Image source={logo} style={styles.logo} accessibilityIgnoresInvertColors />
           <Text style={styles.brandName}>AutoBudget</Text>
         </View>
         <View style={styles.headerActions}>
@@ -375,18 +374,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   logo: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoMark: {
-    color: colors.accentInk,
-    fontSize: 16,
-    fontWeight: '800',
-    marginTop: -1,
+    width: 36,
+    height: 36,
   },
   brandName: {
     fontSize: 17,

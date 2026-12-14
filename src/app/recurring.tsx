@@ -125,7 +125,8 @@ export default function RecurringScreen() {
         )}
 
         <Text style={styles.hint}>
-          Mark paid adds an entry for today and moves the due date to the next period.
+          Each payment is logged for you on its due day. Mark paid logs it early, for
+          today, and moves the due date on.
         </Text>
         <Button label="Add recurring payment" onPress={() => router.push('/recurring-form')} />
       </ScrollView>

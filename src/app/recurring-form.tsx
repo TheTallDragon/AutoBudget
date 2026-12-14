@@ -217,7 +217,8 @@ export default function RecurringFormScreen() {
           </ScrollView>
           <Text style={styles.hint}>
             {frequency === 'monthly' ? 'Every month' : 'Every 7 days'} from this day. Amount:{' '}
-            {cents ? formatMoney(cents, currency.code) : '—'}.
+            {cents ? formatMoney(cents, currency.code) : '—'}. The app logs it on each due
+            day.
           </Text>
         </View>
 

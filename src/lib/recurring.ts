@@ -5,6 +5,28 @@ export function advanceDate(date: string, frequency: Recurring['frequency']): st
   return frequency === 'weekly' ? addDays(date, 7) : addMonths(date, 1);
 }
 
+/**
+ * Due dates of a recurring item up to and including `today`, oldest first.
+ * Every missed week or month gets one date. `nextDate` is the first due date after today.
+ */
+export function dueDates(
+  item: Pick<Recurring, 'nextDate' | 'frequency'>,
+  today: string
+): { dates: string[]; nextDate: string } {
+  const dates: string[] = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(item.nextDate)) {
+    return { dates, nextDate: item.nextDate };
+  }
+  let next = item.nextDate;
+  let guard = 0;
+  while (next <= today && guard < 600) {
+    dates.push(next);
+    next = advanceDate(next, item.frequency);
+    guard += 1;
+  }
+  return { dates, nextDate: next };
+}
+
 /** Recurring items due in the next `days` days, soonest first. Past due items come first. */
 export function upcoming(items: Recurring[], days = 30): Recurring[] {
   return items
