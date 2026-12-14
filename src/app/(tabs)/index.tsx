@@ -99,7 +99,18 @@ export default function HomeScreen() {
           </View>
           <Text style={styles.brandName}>AutoBudget</Text>
         </View>
-        <MonthSwitcher month={month} onChange={setMonth} />
+        <View style={styles.headerActions}>
+          <MonthSwitcher month={month} onChange={setMonth} />
+          <Pressable
+            onPress={() => router.push('/settings')}
+            style={({ pressed }) => [styles.settingsButton, pressed && { opacity: 0.7 }]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+          >
+            <Text style={styles.settingsIcon}>⚙️</Text>
+          </Pressable>
+        </View>
       </View>
 
       <Card style={styles.balanceCard}>
@@ -339,10 +350,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  settingsButton: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingsIcon: {
+    fontSize: 16,
+  },
   brand: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
+    flexShrink: 1,
   },
   logo: {
     width: 30,

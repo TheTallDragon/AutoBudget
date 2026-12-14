@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File as ExpoFile } from 'expo-file-system';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Card, Label } from '../components/ui';
+import { getCategory } from '../lib/categories';
 import {
   dateOrderLabel,
   detectDayFirst,
@@ -25,6 +26,7 @@ import { buildPreview, previewToNewTxs, type ImportPreview } from '../lib/import
 import { extractPdfLines, readPdfStatementRows } from '../lib/pdf';
 import { dayLabel, monthKeyOf } from '../lib/dates';
 import { formatMoney, getCurrency } from '../lib/money';
+import { detectRecurring, type RecurringCandidate } from '../lib/recurring-detect';
 import { useStore } from '../lib/store';
 import { colors, radius, text } from '../theme';
 
@@ -38,9 +40,23 @@ const FIELD_LABELS: { field: Field; label: string; optional?: boolean }[] = [
   { field: 'credit', label: 'Money in' },
 ];
 
+function importButtonLabel(freshCount: number, recurringCount: number): string {
+  if (freshCount === 0 && recurringCount === 0) {
+    return 'Nothing new to import';
+  }
+  if (freshCount === 0) {
+    return `Add ${recurringCount} recurring ${recurringCount === 1 ? 'payment' : 'payments'}`;
+  }
+  const entries = `Import ${freshCount} ${freshCount === 1 ? 'entry' : 'entries'}`;
+  if (recurringCount === 0) {
+    return entries;
+  }
+  return `${entries} + ${recurringCount} recurring`;
+}
+
 export default function ImportScreen() {
   const insets = useSafeAreaInsets();
-  const { txs, settings, statements, importStatement } = useStore();
+  const { txs, settings, recurring, statements, importStatement, addRecurring } = useStore();
   const currency = getCurrency(settings.currency);
 
   const [table, setTable] = useState<CsvTable | null>(null);
@@ -57,10 +73,39 @@ export default function ImportScreen() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showColumns, setShowColumns] = useState(false);
-  const [done, setDone] = useState<{ added: number; matched: number } | null>(null);
+  const [done, setDone] = useState<{ added: number; matched: number; recurring: number } | null>(
+    null
+  );
+  // Only ticked or unticked items are stored here. The rest follow the app's guess:
+  // payments that look recurring start ticked, the others start unticked.
+  const [recurringOverrides, setRecurringOverrides] = useState<Record<string, boolean>>({});
+
+  const candidates = useMemo(
+    () => (preview ? detectRecurring(txs, preview.fresh, recurring) : []),
+    [preview, txs, recurring]
+  );
+
+  function isRecurringChecked(item: RecurringCandidate): boolean {
+    if (item.existing) {
+      return true;
+    }
+    return recurringOverrides[item.key] ?? item.likely;
+  }
+
+  const chosenRecurring = candidates.filter(
+    (item) => !item.existing && (recurringOverrides[item.key] ?? item.likely)
+  );
+  const likelyCount = candidates.filter((item) => item.likely && !item.existing).length;
 
   const needsDate = !map || map.date < 0;
   const needsAmount = !map || (map.amount < 0 && map.debit < 0 && map.credit < 0);
+
+  function toggleRecurring(item: RecurringCandidate) {
+    setRecurringOverrides((current) => ({
+      ...current,
+      [item.key]: !(current[item.key] ?? item.likely),
+    }));
+  }
 
   function refresh(nextTable: CsvTable, nextMap: ColumnMap, nextDayFirst: boolean) {
     if (nextMap.date < 0 || (nextMap.amount < 0 && nextMap.debit < 0 && nextMap.credit < 0)) {
@@ -74,6 +119,7 @@ export default function ImportScreen() {
   function loadText(content: string, name: string) {
     setError('');
     setDone(null);
+    setRecurringOverrides({});
     const parsed = parseCsv(content);
     if (parsed.rows.length === 0 || parsed.headers.length === 0) {
       setError('This file has no rows. Check that it is a CSV file from your bank.');
@@ -94,6 +140,7 @@ export default function ImportScreen() {
   function loadPdf(bytes: Uint8Array, name: string) {
     setError('');
     setDone(null);
+    setRecurringOverrides({});
     const extract = extractPdfLines(bytes);
     const parsed = readPdfStatementRows(extract.lines);
     setTable(null);
@@ -182,6 +229,9 @@ export default function ImportScreen() {
     if (!preview) {
       return;
     }
+    const chosen = candidates.filter(
+      (item) => !item.existing && (recurringOverrides[item.key] ?? item.likely)
+    );
     importStatement(previewToNewTxs(preview.fresh), {
       filename: filename || 'Statement.csv',
       month: monthKeyOf(preview.to),
@@ -192,16 +242,29 @@ export default function ImportScreen() {
       debits: preview.debits,
       credits: preview.credits,
     });
-    setDone({ added: preview.fresh.length, matched: preview.matched });
+    for (const item of chosen) {
+      addRecurring({
+        name: item.name,
+        amount: item.amount,
+        categoryId: item.categoryId,
+        type: item.type,
+        frequency: item.frequency,
+        nextDate: item.nextDate,
+        note: item.name,
+      });
+    }
+    setDone({ added: preview.fresh.length, matched: preview.matched, recurring: chosen.length });
     setPreview(null);
     setTable(null);
     setMap(null);
     setSource(null);
     setPdfInfo(null);
+    setRecurringOverrides({});
   }
 
   const hasFile =
     preview !== null && (source === 'pdf' || (table !== null && map !== null));
+  const canImport = preview !== null && (preview.fresh.length > 0 || chosenRecurring.length > 0);
 
   return (
     <View style={styles.screen}>
@@ -222,10 +285,15 @@ export default function ImportScreen() {
             <Text style={styles.successTitle}>Statement imported</Text>
             <Text style={styles.body}>
               {done.added === 0
-                ? 'Every line in this file was already recorded. Nothing changed.'
+                ? done.recurring > 0
+                  ? 'Every line in this file was already recorded.'
+                  : 'Every line in this file was already recorded. Nothing changed.'
                 : `Added ${done.added} ${done.added === 1 ? 'entry' : 'entries'}.`}
               {done.matched > 0
                 ? ` ${done.matched} ${done.matched === 1 ? 'line was' : 'lines were'} already recorded.`
+                : ''}
+              {done.recurring > 0
+                ? ` Saved ${done.recurring} recurring ${done.recurring === 1 ? 'payment' : 'payments'}.`
                 : ''}
             </Text>
             <Button label="Done" onPress={() => router.back()} />
@@ -235,7 +303,8 @@ export default function ImportScreen() {
             <Label>STEP 1 · PICK YOUR FILE</Label>
             <Text style={styles.body}>
               Export a CSV or PDF statement from your bank app or website, then pick it
-              here. The app reads the text in the PDF.
+              here. The app reads the text in the PDF. Import each month as you get it:
+              the app reads this file and earlier entries to find payments that repeat.
             </Text>
             {filename ? <Text style={styles.filename}>{filename}</Text> : null}
             <Button
@@ -325,14 +394,68 @@ export default function ImportScreen() {
               </Card>
             ) : null}
 
+            {candidates.length > 0 ? (
+              <Card style={styles.card}>
+                <Label>RECURRING PAYMENTS</Label>
+                <Text style={styles.body}>
+                  Every payment in this file, grouped by name and amount. The app looked
+                  at this file and earlier entries for payments that repeat. Ticked items
+                  are saved as recurring payments when you import. Untick the ones that
+                  are not recurring, or tick ones the app missed.
+                </Text>
+                {candidates.map((item) => {
+                  const category = getCategory(item.categoryId);
+                  const checked = isRecurringChecked(item);
+                  return (
+                    <Pressable
+                      key={item.key}
+                      onPress={() => toggleRecurring(item)}
+                      disabled={item.existing}
+                      style={[styles.recRow, item.existing && { opacity: 0.65 }]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked, disabled: item.existing }}
+                      aria-checked={checked}
+                      aria-disabled={item.existing}
+                      accessibilityLabel={`Recurring ${item.name}`}
+                    >
+                      <View style={[styles.checkbox, checked && styles.checkboxOn]}>
+                        {checked ? <Text style={styles.checkboxTick}>✓</Text> : null}
+                      </View>
+                      <View style={styles.recInfo}>
+                        <Text style={styles.recName} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={styles.meta} numberOfLines={2}>
+                          {item.detail} · {category.name}
+                          {item.existing ? ' · Already saved' : ''}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.recAmount,
+                          item.type === 'income' && { color: colors.accent },
+                        ]}
+                      >
+                        {item.type === 'income' ? '+' : '-'}
+                        {formatMoney(item.amount, currency.code)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Text style={styles.meta}>
+                  {likelyCount} {likelyCount === 1 ? 'looks' : 'look'} like repeating
+                  payments.{' '}
+                  {chosenRecurring.length > 0
+                    ? `${chosenRecurring.length} ticked to save.`
+                    : 'Tick the ones to save.'}
+                </Text>
+              </Card>
+            ) : null}
+
             <Button
-              label={
-                preview.fresh.length === 0
-                  ? 'Nothing new to import'
-                  : `Import ${preview.fresh.length} ${preview.fresh.length === 1 ? 'entry' : 'entries'}`
-              }
+              label={importButtonLabel(preview.fresh.length, chosenRecurring.length)}
               onPress={runImport}
-              disabled={preview.fresh.length === 0}
+              disabled={!canImport}
             />
 
             {source === 'csv' ? (
@@ -565,6 +688,49 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   rowAmount: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  recRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: colors.cardAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxOn: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accent,
+  },
+  checkboxTick: {
+    color: colors.accentInk,
+    fontSize: 13,
+    fontWeight: '800',
+    marginTop: -1,
+  },
+  recInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  recName: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  recAmount: {
     color: colors.text,
     fontSize: 13,
     fontWeight: '600',

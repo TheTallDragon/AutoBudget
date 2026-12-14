@@ -1,7 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  Linking,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,30 +27,29 @@ import {
   parseSignedAmount,
 } from '../../lib/money';
 import { useStore } from '../../lib/store';
-import {
-  RELEASES_URL,
-  checkForUpdate,
-  currentVersion,
-  downloadApk,
-  openInstaller,
-} from '../../lib/update';
 import { colors, radius, text } from '../../theme';
+
+type DraftEdit = { base: string; value: string } | null;
 
 export default function BudgetScreen() {
   const insets = useSafeAreaInsets();
-  const { txs, settings, setBudget, setCurrency, setBalance, resetAll } = useStore();
+  const { txs, settings, setBudget, setCurrency, setBalance } = useStore();
   const currency = getCurrency(settings.currency);
-  const [draft, setDraft] = useState(centsToInput(settings.budget));
-  const [saved, setSaved] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [balanceDraft, setBalanceDraft] = useState(
-    settings.balanceDate ? centsToInput(settings.openingBalance) : ''
-  );
-  const [balanceSaved, setBalanceSaved] = useState(false);
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [updateNote, setUpdateNote] = useState('');
-  const [updateTone, setUpdateTone] = useState<'info' | 'error' | 'good'>('info');
-  const version = currentVersion();
+
+  // A typed draft belongs to one saved value. When that value changes (for example
+  // after Delete all data in Settings), the field shows the saved value again.
+  const savedBudgetText = centsToInput(settings.budget);
+  const [budgetEdit, setBudgetEdit] = useState<DraftEdit>(null);
+  const draft =
+    budgetEdit && budgetEdit.base === savedBudgetText ? budgetEdit.value : savedBudgetText;
+  const [savedBudget, setSavedBudget] = useState<number | null>(null);
+
+  const balanceBase = `${settings.balanceDate}|${settings.openingBalance}`;
+  const savedBalanceText = settings.balanceDate ? centsToInput(settings.openingBalance) : '';
+  const [balanceEdit, setBalanceEdit] = useState<DraftEdit>(null);
+  const balanceDraft =
+    balanceEdit && balanceEdit.base === balanceBase ? balanceEdit.value : savedBalanceText;
+  const [savedBalanceBase, setSavedBalanceBase] = useState<string | null>(null);
 
   const month = currentMonthKey();
   const spent = useMemo(
@@ -67,10 +64,15 @@ export default function BudgetScreen() {
   const remaining = settings.budget - spent;
   const daysLeft = daysLeftInMonth(month);
   const perDay = remaining > 0 && daysLeft > 0 ? Math.round(remaining / daysLeft) : 0;
-  const dirty = draft !== centsToInput(settings.budget);
+  const dirty = draft !== savedBudgetText;
+  const saved = savedBudget === settings.budget && !dirty;
+  const balanceDirty = balanceDraft !== savedBalanceText;
+  const balanceSaved =
+    savedBalanceBase === balanceBase && settings.balanceDate !== '' && !balanceDirty;
 
   const balanceInvalid =
     balanceDraft.trim().length > 0 && parseSignedAmount(balanceDraft) === null;
+  const budgetInvalid = draft.trim().length > 0 && parseAmount(draft) === null;
 
   function saveBalance() {
     if (balanceDraft.trim() === '') {
@@ -81,8 +83,8 @@ export default function BudgetScreen() {
       return;
     }
     setBalance(cents);
-    setBalanceDraft(centsToInput(cents));
-    setBalanceSaved(true);
+    setBalanceEdit(null);
+    setSavedBalanceBase(`${todayISO()}|${cents}`);
   }
 
   function saveBudget() {
@@ -91,62 +93,8 @@ export default function BudgetScreen() {
       return;
     }
     setBudget(cents ?? 0);
-    setDraft(cents ? centsToInput(cents) : '');
-    setSaved(true);
-  }
-
-  const budgetInvalid = draft.trim().length > 0 && parseAmount(draft) === null;
-
-  async function runUpdate() {
-    if (updateBusy) {
-      return;
-    }
-    setUpdateTone('info');
-    if (Platform.OS === 'ios') {
-      setUpdateNote(
-        'iPhones cannot install apps from GitHub. Opening the releases page in your browser.'
-      );
-      try {
-        await Linking.openURL(RELEASES_URL);
-      } catch {
-        // The note above still tells the user where to look.
-      }
-      return;
-    }
-    if (Platform.OS !== 'android') {
-      setUpdateNote('Updates from GitHub work in the Android app.');
-      return;
-    }
-    setUpdateBusy(true);
-    try {
-      setUpdateNote('Checking GitHub for the newest version...');
-      const info = await checkForUpdate();
-      if (info.status === 'none') {
-        setUpdateTone('error');
-        setUpdateNote('No release was found on GitHub. Check your internet connection and try again.');
-        return;
-      }
-      if (info.status === 'current') {
-        setUpdateTone('good');
-        setUpdateNote(`You already have the newest version (${version}).`);
-        return;
-      }
-      setUpdateNote(`Version ${info.version} is ready. Downloading...`);
-      const file = await downloadApk(info.apkUrl, (fraction) => {
-        setUpdateNote(`Downloading version ${info.version}... ${Math.round(fraction * 100)}%`);
-      });
-      setUpdateNote('Opening the Android installer...');
-      await openInstaller(file);
-      setUpdateTone('good');
-      setUpdateNote('Follow the steps on the screen to finish the update. Your data stays on the phone.');
-    } catch (error) {
-      setUpdateTone('error');
-      setUpdateNote(
-        `Update failed: ${error instanceof Error && error.message ? error.message : 'Try again.'}`
-      );
-    } finally {
-      setUpdateBusy(false);
-    }
+    setBudgetEdit(null);
+    setSavedBudget(cents ?? 0);
   }
 
   return (
@@ -165,10 +113,7 @@ export default function BudgetScreen() {
           <Text style={styles.symbol}>{currency.symbol}</Text>
           <TextInput
             value={balanceDraft}
-            onChangeText={(value) => {
-              setBalanceDraft(value);
-              setBalanceSaved(false);
-            }}
+            onChangeText={(value) => setBalanceEdit({ base: balanceBase, value })}
             placeholder="0.00"
             placeholderTextColor={colors.faint}
             keyboardType="numbers-and-punctuation"
@@ -203,10 +148,7 @@ export default function BudgetScreen() {
           <Text style={styles.symbol}>{currency.symbol}</Text>
           <TextInput
             value={draft}
-            onChangeText={(value) => {
-              setDraft(value);
-              setSaved(false);
-            }}
+            onChangeText={(value) => setBudgetEdit({ base: savedBudgetText, value })}
             placeholder="0.00"
             placeholderTextColor={colors.faint}
             keyboardType="decimal-pad"
@@ -220,7 +162,7 @@ export default function BudgetScreen() {
           <Text style={styles.error}>Enter a valid amount, for example 500.</Text>
         ) : (
           <Text style={styles.hint}>
-            {saved && !dirty
+            {saved
               ? 'Budget saved.'
               : 'Leave empty or 0 to turn the budget off.'}
           </Text>
@@ -288,60 +230,6 @@ export default function BudgetScreen() {
         </View>
       </Card>
 
-      <Card style={styles.card}>
-        <Label>APP UPDATE</Label>
-        <Text style={styles.hint}>
-          Installed version {version}. The button checks GitHub for a newer version and
-          downloads it.
-        </Text>
-        {updateNote ? (
-          <Text
-            style={[
-              styles.hint,
-              updateTone === 'error' && styles.error,
-              updateTone === 'good' && styles.good,
-            ]}
-          >
-            {updateNote}
-          </Text>
-        ) : null}
-        <Button
-          label={updateBusy ? 'Please wait...' : 'Check for updates'}
-          onPress={runUpdate}
-          disabled={updateBusy}
-        />
-      </Card>
-
-      <Card style={styles.card}>
-        <Label>START OVER</Label>
-        <Text style={styles.hint}>
-          Removes every entry, the budget and the currency choice from this device. This
-          cannot be undone.
-        </Text>
-        <Button
-          label={confirmReset ? 'Tap again to delete everything' : 'Delete all data'}
-          variant="danger"
-          onPress={() => {
-            if (confirmReset) {
-              resetAll();
-              setConfirmReset(false);
-              setSaved(false);
-              setDraft('');
-              setBalanceDraft('');
-              setBalanceSaved(false);
-            } else {
-              setConfirmReset(true);
-            }
-          }}
-        />
-        {confirmReset ? (
-          <Pressable onPress={() => setConfirmReset(false)} accessibilityRole="button">
-            <Text style={styles.cancel}>Keep my data</Text>
-          </Pressable>
-        ) : null}
-      </Card>
-
-      <Text style={styles.storage}>Your data stays on this device.</Text>
       <View style={styles.footerSpace} />
     </ScrollView>
   );
@@ -399,9 +287,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-  good: {
-    color: colors.accent,
-  },
   allowance: {
     fontSize: 30,
     fontWeight: '700',
@@ -447,18 +332,6 @@ const styles = StyleSheet.create({
   },
   currencyCodeActive: {
     color: colors.accent,
-  },
-  cancel: {
-    color: colors.dim,
-    fontSize: 12,
-    textAlign: 'center',
-    paddingVertical: 4,
-  },
-  storage: {
-    color: colors.faint,
-    fontSize: 11,
-    textAlign: 'center',
-    marginTop: 18,
   },
   footerSpace: {
     height: 12,
