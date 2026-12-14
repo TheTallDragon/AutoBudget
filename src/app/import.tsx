@@ -32,7 +32,7 @@ import { colors, radius, text } from '../theme';
 
 type Field = 'date' | 'description' | 'amount' | 'debit' | 'credit';
 
-const FIELD_LABELS: { field: Field; label: string; optional?: boolean }[] = [
+const FIELD_LABELS: { field: Field; label: string }[] = [
   { field: 'date', label: 'Date' },
   { field: 'description', label: 'Description' },
   { field: 'amount', label: 'Amount' },
@@ -52,6 +52,39 @@ function importButtonLabel(freshCount: number, recurringCount: number): string {
     return entries;
   }
   return `${entries} + ${recurringCount} recurring`;
+}
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function shortDate(iso: string): string {
+  const [, month, day] = iso.split('-');
+  const index = Number(month) - 1;
+  if (!day || index < 0 || index > 11) {
+    return iso;
+  }
+  return `${Number(day)} ${SHORT_MONTHS[index]}`;
+}
+
+/** Compact list of dates, for example "12 Oct · 12 Nov · 12 Dec". */
+function dateList(dates: string[]): string {
+  if (dates.length <= 4) {
+    return dates.map(shortDate).join(' · ');
+  }
+  const first = dates[0] ?? '';
+  return [shortDate(first), '…', ...dates.slice(-2).map(shortDate)].join(' · ');
 }
 
 export default function ImportScreen() {
@@ -93,7 +126,7 @@ export default function ImportScreen() {
   }
 
   const chosenRecurring = candidates.filter(
-    (item) => !item.existing && (recurringOverrides[item.key] ?? item.likely)
+    (item) => !item.existing && isRecurringChecked(item)
   );
   const likelyCount = candidates.filter((item) => item.likely && !item.existing).length;
 
@@ -229,9 +262,6 @@ export default function ImportScreen() {
     if (!preview) {
       return;
     }
-    const chosen = candidates.filter(
-      (item) => !item.existing && (recurringOverrides[item.key] ?? item.likely)
-    );
     importStatement(previewToNewTxs(preview.fresh), {
       filename: filename || 'Statement.csv',
       month: monthKeyOf(preview.to),
@@ -242,7 +272,7 @@ export default function ImportScreen() {
       debits: preview.debits,
       credits: preview.credits,
     });
-    for (const item of chosen) {
+    for (const item of chosenRecurring) {
       addRecurring({
         name: item.name,
         amount: item.amount,
@@ -253,7 +283,11 @@ export default function ImportScreen() {
         note: item.name,
       });
     }
-    setDone({ added: preview.fresh.length, matched: preview.matched, recurring: chosen.length });
+    setDone({
+      added: preview.fresh.length,
+      matched: preview.matched,
+      recurring: chosenRecurring.length,
+    });
     setPreview(null);
     setTable(null);
     setMap(null);
@@ -398,10 +432,10 @@ export default function ImportScreen() {
               <Card style={styles.card}>
                 <Label>RECURRING PAYMENTS</Label>
                 <Text style={styles.body}>
-                  Every payment in this file, grouped by name and amount. The app looked
-                  at this file and earlier entries for payments that repeat. Ticked items
-                  are saved as recurring payments when you import. Untick the ones that
-                  are not recurring, or tick ones the app missed.
+                  All payments in this file and earlier entries, grouped by name and
+                  amount. The app marks the ones that repeat. Ticked items are saved as
+                  recurring payments when you import. Untick the ones that are not
+                  recurring, or tick ones the app missed.
                 </Text>
                 {candidates.map((item) => {
                   const category = getCategory(item.categoryId);
@@ -427,7 +461,11 @@ export default function ImportScreen() {
                         </Text>
                         <Text style={styles.meta} numberOfLines={2}>
                           {item.detail} · {category.name}
+                          {item.inFile ? '' : ' · From earlier months'}
                           {item.existing ? ' · Already saved' : ''}
+                        </Text>
+                        <Text style={styles.recDates} numberOfLines={2}>
+                          {dateList(item.dates)}
                         </Text>
                       </View>
                       <Text
@@ -729,6 +767,12 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 13,
     fontWeight: '600',
+  },
+  recDates: {
+    color: colors.faint,
+    fontSize: 11,
+    lineHeight: 15,
+    fontVariant: ['tabular-nums'],
   },
   recAmount: {
     color: colors.text,

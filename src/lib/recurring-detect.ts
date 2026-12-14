@@ -19,6 +19,8 @@ export type RecurringCandidate = {
   likely: boolean;
   /** True when a matching payment is already in the recurring list. */
   existing: boolean;
+  /** True when at least one payment in this group comes from the file being imported. */
+  inFile: boolean;
   /** Short line for the checklist, for example "Monthly · seen 3 times". */
   detail: string;
 };
@@ -39,6 +41,10 @@ const NOISE_WORDS = new Set([
   'mastercard',
   'contactless',
   'com',
+  'co',
+  'net',
+  'org',
+  'io',
   'www',
   'ltd',
   'limited',
@@ -66,15 +72,18 @@ const DAY_MS = 86400000;
 
 /** Lowercase name with store numbers, reference codes and filler words removed. */
 export function merchantKey(description: string): string {
+  // Letters and numbers from every script, so names like КИЇВСТАР or 東京ガス stay apart.
   const tokens = description
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .split(/\s+/)
     .filter(Boolean);
+  const hasDigit = (token: string) => /\p{N}/u.test(token);
+  const words = tokens.filter((token) => !hasDigit(token) && token.length > 1);
   // Tokens with digits are store numbers or reference codes (for example P123).
-  const kept = tokens.filter((token) => !/\d/.test(token) && token.length > 1 && !NOISE_WORDS.has(token));
-  const key = (kept.length > 0 ? kept : tokens.filter((token) => token.length > 1)).join(' ');
+  const kept = words.filter((token) => !NOISE_WORDS.has(token));
+  const key = (kept.length > 0 ? kept : words.length > 0 ? words : tokens).join(' ');
   return key.slice(0, 40) || 'unknown';
 }
 
@@ -213,6 +222,7 @@ export function detectRecurring(
         dates,
         likely: pattern.likely,
         existing: false,
+        inFile: hasNew,
         detail: pattern.detail,
       };
       candidate.existing = recurring.some(
