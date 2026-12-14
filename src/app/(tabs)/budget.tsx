@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -27,6 +29,13 @@ import {
   parseSignedAmount,
 } from '../../lib/money';
 import { useStore } from '../../lib/store';
+import {
+  RELEASES_URL,
+  checkForUpdate,
+  currentVersion,
+  downloadApk,
+  openInstaller,
+} from '../../lib/update';
 import { colors, radius, text } from '../../theme';
 
 export default function BudgetScreen() {
@@ -40,6 +49,10 @@ export default function BudgetScreen() {
     settings.balanceDate ? centsToInput(settings.openingBalance) : ''
   );
   const [balanceSaved, setBalanceSaved] = useState(false);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateNote, setUpdateNote] = useState('');
+  const [updateTone, setUpdateTone] = useState<'info' | 'error' | 'good'>('info');
+  const version = currentVersion();
 
   const month = currentMonthKey();
   const spent = useMemo(
@@ -83,6 +96,58 @@ export default function BudgetScreen() {
   }
 
   const budgetInvalid = draft.trim().length > 0 && parseAmount(draft) === null;
+
+  async function runUpdate() {
+    if (updateBusy) {
+      return;
+    }
+    setUpdateTone('info');
+    if (Platform.OS === 'ios') {
+      setUpdateNote(
+        'iPhones cannot install apps from GitHub. Opening the releases page in your browser.'
+      );
+      try {
+        await Linking.openURL(RELEASES_URL);
+      } catch {
+        // The note above still tells the user where to look.
+      }
+      return;
+    }
+    if (Platform.OS !== 'android') {
+      setUpdateNote('Updates from GitHub work in the Android app.');
+      return;
+    }
+    setUpdateBusy(true);
+    try {
+      setUpdateNote('Checking GitHub for the newest version...');
+      const info = await checkForUpdate();
+      if (info.status === 'none') {
+        setUpdateTone('error');
+        setUpdateNote('No release was found on GitHub. Check your internet connection and try again.');
+        return;
+      }
+      if (info.status === 'current') {
+        setUpdateTone('good');
+        setUpdateNote(`You already have the newest version (${version}).`);
+        return;
+      }
+      setUpdateNote(`Version ${info.version} is ready. Downloading...`);
+      const file = await downloadApk(info.apkUrl, (fraction) => {
+        setUpdateNote(`Downloading version ${info.version}... ${Math.round(fraction * 100)}%`);
+      });
+      setUpdateNote('Opening the Android installer...');
+      await openInstaller(file);
+      setUpdateTone('good');
+      setUpdateNote('Follow the steps on the screen to finish the update. Your data stays on the phone.');
+    } catch (error) {
+      setUpdateTone('error');
+      setUpdateNote(
+        `Update failed: ${error instanceof Error && error.message ? error.message : 'Try again.'}`
+      );
+    } finally {
+      setUpdateBusy(false);
+    }
+  }
 
   return (
     <ScrollView
@@ -224,6 +289,30 @@ export default function BudgetScreen() {
       </Card>
 
       <Card style={styles.card}>
+        <Label>APP UPDATE</Label>
+        <Text style={styles.hint}>
+          Installed version {version}. The button checks GitHub for a newer version and
+          downloads it.
+        </Text>
+        {updateNote ? (
+          <Text
+            style={[
+              styles.hint,
+              updateTone === 'error' && styles.error,
+              updateTone === 'good' && styles.good,
+            ]}
+          >
+            {updateNote}
+          </Text>
+        ) : null}
+        <Button
+          label={updateBusy ? 'Please wait...' : 'Check for updates'}
+          onPress={runUpdate}
+          disabled={updateBusy}
+        />
+      </Card>
+
+      <Card style={styles.card}>
         <Label>START OVER</Label>
         <Text style={styles.hint}>
           Removes every entry, the budget and the currency choice from this device. This
@@ -309,6 +398,9 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: 12,
     lineHeight: 18,
+  },
+  good: {
+    color: colors.accent,
   },
   allowance: {
     fontSize: 30,

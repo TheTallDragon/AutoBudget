@@ -1,20 +1,23 @@
 {
   "expo": {
-    "name": "Budgee",
-    "slug": "budgee",
+    "name": "AutoBudget",
+    "slug": "autobudget",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "scheme": "budgee",
+    "scheme": "autobudget",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0A0D12",
-    "plugins": ["expo-router"],
+    "plugins": ["expo-router", "./plugins/withReleaseSigning"],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.budgee.app"
+      "bundleIdentifier": "com.thetalldragon.autobudget",
+      "buildNumber": "1"
     },
     "android": {
-      "package": "com.budgee.app",
+      "package": "com.thetalldragon.autobudget",
+      "versionCode": 1,
+      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "predictiveBackGestureEnabled": false,
       "adaptiveIcon": {
         "backgroundColor": "#0A0D12",

@@ -95,9 +95,9 @@ export default function HomeScreen() {
       <View style={styles.header}>
         <View style={styles.brand}>
           <View style={styles.logo}>
-            <Text style={styles.logoMark}>B</Text>
+            <Text style={styles.logoMark}>A</Text>
           </View>
-          <Text style={styles.brandName}>Budgee</Text>
+          <Text style={styles.brandName}>AutoBudget</Text>
         </View>
         <MonthSwitcher month={month} onChange={setMonth} />
       </View>
