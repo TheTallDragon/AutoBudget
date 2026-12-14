@@ -1,0 +1,278 @@
+import { router } from 'expo-router';
+import { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { TransactionRow } from '../../components/TransactionRow';
+import { Card, EmptyState, MonthSwitcher, Segmented } from '../../components/ui';
+import { currentMonthKey, dayLabel, monthKeyOf, monthLabel } from '../../lib/dates';
+import { formatMoney, getCurrency } from '../../lib/money';
+import { useStore } from '../../lib/store';
+import type { Tx, TxType } from '../../lib/types';
+import { colors, text } from '../../theme';
+
+type Filter = 'all' | TxType;
+
+type DayGroup = {
+  date: string;
+  items: Tx[];
+  spent: number;
+};
+
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'expense', label: 'Expenses' },
+  { value: 'income', label: 'Income' },
+];
+
+export default function HistoryScreen() {
+  const insets = useSafeAreaInsets();
+  const { txs, settings } = useStore();
+  const currency = getCurrency(settings.currency);
+  const [month, setMonth] = useState(currentMonthKey());
+  const [filter, setFilter] = useState<Filter>('all');
+
+  const monthTxs = useMemo(
+    () => txs.filter((tx) => monthKeyOf(tx.date) === month),
+    [txs, month]
+  );
+
+  const filtered = useMemo(
+    () => (filter === 'all' ? monthTxs : monthTxs.filter((tx) => tx.type === filter)),
+    [monthTxs, filter]
+  );
+
+  const spent = useMemo(
+    () =>
+      monthTxs
+        .filter((tx) => tx.type === 'expense')
+        .reduce((sum, tx) => sum + tx.amount, 0),
+    [monthTxs]
+  );
+
+  const income = useMemo(
+    () =>
+      monthTxs
+        .filter((tx) => tx.type === 'income')
+        .reduce((sum, tx) => sum + tx.amount, 0),
+    [monthTxs]
+  );
+
+  const groups = useMemo<DayGroup[]>(() => {
+    const byDay = new Map<string, Tx[]>();
+    for (const tx of filtered) {
+      const list = byDay.get(tx.date);
+      if (list) {
+        list.push(tx);
+      } else {
+        byDay.set(tx.date, [tx]);
+      }
+    }
+    return Array.from(byDay.entries())
+      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .map(([date, items]) => ({
+        date,
+        items,
+        spent: items
+          .filter((tx) => tx.type === 'expense')
+          .reduce((sum, tx) => sum + tx.amount, 0),
+      }));
+  }, [filtered]);
+
+  return (
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.header}>
+        <Text style={text.h1}>History</Text>
+        <MonthSwitcher month={month} onChange={setMonth} />
+      </View>
+      <Text style={styles.subtitle}>{monthLabel(month)}</Text>
+
+      <Card style={styles.summary}>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>SPENT</Text>
+          <Text style={styles.summaryValue}>{formatMoney(spent, currency.code)}</Text>
+        </View>
+        <View style={styles.summaryDivider} />
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>RECEIVED</Text>
+          <Text style={[styles.summaryValue, { color: colors.accent }]}>
+            {formatMoney(income, currency.code)}
+          </Text>
+        </View>
+        <View style={styles.summaryDivider} />
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>ENTRIES</Text>
+          <Text style={styles.summaryValue}>{monthTxs.length}</Text>
+        </View>
+      </Card>
+
+      <Pressable
+        onPress={() => router.push('/import')}
+        style={({ pressed }) => [styles.importLink, pressed && { opacity: 0.7 }]}
+        accessibilityRole="button"
+      >
+        <Text style={styles.importText}>Compare with a bank statement</Text>
+        <Text style={styles.importArrow}>›</Text>
+      </Pressable>
+
+      <View style={styles.filter}>
+        <Segmented options={FILTERS} value={filter} onChange={setFilter} />
+      </View>
+
+      {groups.length === 0 ? (
+        <Card style={styles.emptyCard}>
+          <EmptyState
+            emoji={filter === 'income' ? '💸' : '🧾'}
+            title={monthTxs.length === 0 ? 'No entries this month' : 'Nothing in this filter'}
+            body={
+              monthTxs.length === 0
+                ? 'Add an expense or income entry to see it here.'
+                : 'Try another filter or month.'
+            }
+            actionLabel={monthTxs.length === 0 ? 'Add entry' : undefined}
+            onAction={monthTxs.length === 0 ? () => router.push('/add') : undefined}
+          />
+        </Card>
+      ) : (
+        groups.map((group) => (
+          <View key={group.date} style={styles.group}>
+            <View style={styles.groupHeader}>
+              <Text style={styles.groupDate}>{dayLabel(group.date)}</Text>
+              {group.spent > 0 ? (
+                <Text style={styles.groupTotal}>
+                  -{formatMoney(group.spent, currency.code)}
+                </Text>
+              ) : null}
+            </View>
+            <Card style={styles.groupCard}>
+              {group.items.map((tx, index) => (
+                <View key={tx.id} style={index > 0 ? styles.rowBorder : undefined}>
+                  <TransactionRow
+                    tx={tx}
+                    currency={settings.currency}
+                    onPress={() => router.push({ pathname: '/add', params: { id: tx.id } })}
+                  />
+                </View>
+              ))}
+            </Card>
+          </View>
+        ))
+      )}
+
+      <View style={styles.footerSpace} />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
+  content: {
+    paddingHorizontal: 18,
+    paddingBottom: 24,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  subtitle: {
+    ...text.small,
+    marginTop: 8,
+    marginLeft: 2,
+  },
+  summary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 18,
+    paddingVertical: 16,
+  },
+  summaryItem: {
+    flex: 1,
+    gap: 6,
+  },
+  summaryDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: colors.border,
+    marginHorizontal: 12,
+  },
+  summaryLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    color: colors.faint,
+  },
+  summaryValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  importLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  importText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  importArrow: {
+    color: colors.accent,
+    fontSize: 18,
+    fontWeight: '700',
+    marginTop: -2,
+  },
+  filter: {
+    marginTop: 12,
+  },
+  emptyCard: {
+    marginTop: 16,
+    paddingVertical: 6,
+  },
+  group: {
+    marginTop: 20,
+  },
+  groupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    paddingHorizontal: 2,
+  },
+  groupDate: {
+    color: colors.dim,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  groupTotal: {
+    color: colors.faint,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  groupCard: {
+    paddingVertical: 4,
+  },
+  rowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  footerSpace: {
+    height: 12,
+  },
+});
