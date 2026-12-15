@@ -10,23 +10,24 @@ export type BalanceDirection = 'credit' | 'debit';
 /**
  * Show a balance, and count from the old number to the new one when `pulse` changes
  * while the screen is focused. Credits count up slowly; debits count down faster.
- * `onDone` runs when the count finishes.
+ * `onStart` runs when the count starts so the sound plays during the whole count.
+ * The sounds are longer than the counts (cha-ching 0.95 s, thunk 0.50 s).
  */
 export function useBalanceCount(
   target: number,
   pulse: number,
   focused: boolean,
-  onDone: (direction: BalanceDirection) => void
+  onStart: (direction: BalanceDirection) => void
 ) {
   const [shown, setShown] = useState(target);
   const [anim] = useState(() => new Animated.Value(target));
   const shownRef = useRef(target);
   const seenPulse = useRef(pulse);
-  const doneRef = useRef(onDone);
+  const startRef = useRef(onStart);
 
   useEffect(() => {
-    doneRef.current = onDone;
-  }, [onDone]);
+    startRef.current = onStart;
+  }, [onStart]);
 
   useEffect(() => {
     const id = anim.addListener(({ value }) => {
@@ -61,6 +62,7 @@ export function useBalanceCount(
       easing: direction === 'credit' ? Easing.out(Easing.cubic) : Easing.out(Easing.quad),
       useNativeDriver: false,
     });
+    startRef.current(direction);
     animation.start(({ finished }) => {
       if (!finished) {
         return;
@@ -68,7 +70,6 @@ export function useBalanceCount(
       seenPulse.current = pulse;
       shownRef.current = target;
       setShown(target);
-      doneRef.current(direction);
     });
     return () => {
       animation.stop();

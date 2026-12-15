@@ -1,7 +1,16 @@
 import { useAudioPlayer } from 'expo-audio';
 import { router, useIsFocused } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewInstance,
+  type ViewInstance,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import logo from '../../../assets/logo.png';
@@ -18,6 +27,7 @@ import {
   type ListChartRow,
 } from '../../components/ui';
 import { getCategory, type Category } from '../../lib/categories';
+import { useEntrySheet } from '../../lib/entry-sheet';
 import {
   currentMonthKey,
   dayLabel,
@@ -74,6 +84,31 @@ export default function HomeScreen() {
   const [month, setMonth] = useState(currentMonthKey());
   const chaChing = useAudioPlayer(chaChingSound);
   const thunk = useAudioPlayer(thunkSound);
+  const { sheet, openAdd, openEdit, setBalanceBottom } = useEntrySheet();
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const balanceCardRef = useRef<ViewInstance>(null);
+
+  const measureBalance = useCallback(() => {
+    balanceCardRef.current?.measureInWindow((_x, y, _w, h) => {
+      if (h > 0) {
+        setBalanceBottom(Math.round(y + h));
+      }
+    });
+  }, [setBalanceBottom]);
+
+  // The sheet stops below the balance, so bring the balance card into view first.
+  useEffect(() => {
+    if (!sheet || !focused) {
+      return;
+    }
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    const frame = requestAnimationFrame(measureBalance);
+    const timer = setTimeout(measureBalance, 120);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [sheet, focused, measureBalance]);
 
   const monthTxs = useMemo(
     () => txs.filter((tx) => monthKeyOf(tx.date) === month),
@@ -153,10 +188,10 @@ export default function HomeScreen() {
               : `${category.name} · ${dayLabel(tx.date)}`,
           amount: tx.amount,
           type: tx.type,
-          onPress: () => router.push({ pathname: '/add', params: { id: tx.id } }),
+          onPress: () => openEdit(tx.id),
         });
       }),
-    [monthTxs]
+    [monthTxs, openEdit]
   );
 
   const upcomingActivity = useMemo<ListChartRow[]>(
@@ -180,6 +215,7 @@ export default function HomeScreen() {
   return (
     <SwipeableTab>
       <ScrollView
+        ref={scrollRef}
         style={styles.screen}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
         showsVerticalScrollIndicator={false}
@@ -203,6 +239,13 @@ export default function HomeScreen() {
         </View>
       </View>
 
+      <View
+        ref={balanceCardRef}
+        collapsable={false}
+        onLayout={measureBalance}
+        style={styles.balanceWrap}
+        testID="balance-card"
+      >
       <Card style={styles.balanceCard}>
         <View style={styles.balanceTop}>
           <Label>CURRENT BALANCE</Label>
@@ -234,7 +277,7 @@ export default function HomeScreen() {
             <Text style={styles.actionPrimaryText}>Import statement</Text>
           </Pressable>
           <Pressable
-            onPress={() => router.push('/add')}
+            onPress={openAdd}
             style={({ pressed }) => [styles.actionGhost, pressed && { opacity: 0.8 }]}
             accessibilityRole="button"
           >
@@ -242,6 +285,7 @@ export default function HomeScreen() {
           </Pressable>
         </View>
       </Card>
+      </View>
 
       <Card style={styles.budgetCard}>
         <View style={styles.heroTop}>
@@ -294,7 +338,7 @@ export default function HomeScreen() {
         title="Recent activity"
         actionLabel={monthTxs.length > 0 ? 'See all' : 'Add'}
         onAction={
-          monthTxs.length > 0 ? () => router.navigate('/history') : () => router.push('/add')
+          monthTxs.length > 0 ? () => router.navigate('/history') : openAdd
         }
       />
       <Card style={styles.chartCard}>
@@ -442,8 +486,10 @@ const styles = StyleSheet.create({
     color: colors.text,
     letterSpacing: -0.2,
   },
-  balanceCard: {
+  balanceWrap: {
     marginTop: 18,
+  },
+  balanceCard: {
     gap: 10,
   },
   balanceTop: {

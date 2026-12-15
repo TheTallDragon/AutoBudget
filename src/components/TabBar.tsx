@@ -1,8 +1,8 @@
-import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { useEntrySheet } from '../lib/entry-sheet';
 import { TABS } from '../lib/tabs';
 import { useHorizontalSwipe, webSwipeStyle } from '../lib/use-swipe';
 import { colors, radius } from '../theme';
@@ -18,9 +18,7 @@ export function TabBar({ state, insets, navigateToTab }: BottomTabBarProps) {
     [state.routes, state.index, navigateToTab]
   );
   const panHandlers = useHorizontalSwipe(onSwipe);
-
-  const leftRoutes = state.routes.slice(0, -1);
-  const rightRoute = state.routes[state.routes.length - 1];
+  const { openAdd } = useEntrySheet();
 
   function renderTab(route: (typeof state.routes)[number], index: number) {
     const focused = state.index === index;
@@ -49,19 +47,12 @@ export function TabBar({ state, insets, navigateToTab }: BottomTabBarProps) {
       <View style={styles.fabSpace} />
       <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
         <View style={styles.tabs}>
-          <View style={styles.tabGroup}>
-            {leftRoutes.map((route, index) => renderTab(route, index))}
-          </View>
-          <View style={styles.centerGap} />
-          <View style={styles.tabGroup}>
-            <View style={styles.tabSpacer} />
-            {rightRoute ? renderTab(rightRoute, state.routes.length - 1) : null}
-          </View>
+          {state.routes.map((route, index) => renderTab(route, index))}
         </View>
       </View>
       <View style={styles.fabLayer} pointerEvents="box-none">
         <Pressable
-          onPress={() => router.push('/add')}
+          onPress={openAdd}
           style={({ pressed }) => [styles.fabRing, pressed && { opacity: 0.8 }]}
           accessibilityRole="button"
           accessibilityLabel="Add transaction"
@@ -80,34 +71,26 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   fabSpace: {
-    height: 38,
+    height: 56,
   },
   bar: {
     backgroundColor: colors.card,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    paddingTop: 8,
+    paddingTop: 14,
     paddingHorizontal: 8,
   },
   tabs: {
     flexDirection: 'row',
-    alignItems: 'center',
-  },
-  tabGroup: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  centerGap: {
-    width: 72,
-  },
-  tabSpacer: {
-    flex: 1,
+    alignItems: 'stretch',
   },
   tab: {
     flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 3,
-    paddingVertical: 4,
+    paddingVertical: 5,
+    marginHorizontal: 2,
     borderRadius: radius.sm,
   },
   tabActive: {

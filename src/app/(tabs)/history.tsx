@@ -7,6 +7,7 @@ import { SwipeableTab } from '../../components/SwipeableTab';
 import { TransactionRow } from '../../components/TransactionRow';
 import { Card, EmptyState, MonthSwitcher, Segmented } from '../../components/ui';
 import { currentMonthKey, dayLabel, monthKeyOf, monthLabel } from '../../lib/dates';
+import { useEntrySheet } from '../../lib/entry-sheet';
 import { formatMoney, getCurrency } from '../../lib/money';
 import { useStore } from '../../lib/store';
 import type { Tx, TxType } from '../../lib/types';
@@ -29,6 +30,7 @@ const FILTERS: { value: Filter; label: string }[] = [
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   const { txs, settings } = useStore();
+  const { openAdd, openEdit } = useEntrySheet();
   const currency = getCurrency(settings.currency);
   const [month, setMonth] = useState(currentMonthKey());
   const [filter, setFilter] = useState<Filter>('all');
@@ -148,7 +150,7 @@ export default function HistoryScreen() {
                 : 'Try another filter or month.'
             }
             actionLabel={monthTxs.length === 0 ? 'Add entry' : undefined}
-            onAction={monthTxs.length === 0 ? () => router.push('/add') : undefined}
+            onAction={monthTxs.length === 0 ? openAdd : undefined}
           />
         </Card>
       ) : (
@@ -168,7 +170,7 @@ export default function HistoryScreen() {
                   <TransactionRow
                     tx={tx}
                     currency={settings.currency}
-                    onPress={() => router.push({ pathname: '/add', params: { id: tx.id } })}
+                    onPress={() => openEdit(tx.id)}
                   />
                 </View>
               ))}

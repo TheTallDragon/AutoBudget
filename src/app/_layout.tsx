@@ -31,10 +31,6 @@ export default function RootLayout() {
             options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
           />
           <Stack.Screen
-            name="add"
-            options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-          />
-          <Stack.Screen
             name="import"
             options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
           />
