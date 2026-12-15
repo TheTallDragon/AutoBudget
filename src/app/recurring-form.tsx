@@ -14,9 +14,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Label, Segmented } from '../components/ui';
 import { categoriesFor } from '../lib/categories';
-import { dayNumber, todayISO, upcomingDays, weekdayShort } from '../lib/dates';
+import { dayNumber, shortDatesLabel, todayISO, upcomingDays, weekdayShort } from '../lib/dates';
 import { centsToInput, formatMoney, getCurrency, parseAmount } from '../lib/money';
-import { FREQUENCIES } from '../lib/recurring';
+import { FREQUENCIES, nextDates } from '../lib/recurring';
 import { useStore } from '../lib/store';
 import type { Frequency, TxType } from '../lib/types';
 import { colors, fonts, radius, text } from '../theme';
@@ -226,7 +226,8 @@ export default function RecurringFormScreen() {
             ) : (
               '—'
             )}
-            . The app logs it on each due day.
+            . Due {shortDatesLabel(nextDates({ nextDate, frequency }))}. The app logs it on each
+            due day.
           </Text>
         </View>
 

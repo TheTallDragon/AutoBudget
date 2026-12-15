@@ -75,6 +75,24 @@ export function daysLeftInMonth(monthKey: string): number {
   return daysInMonth(monthKey) - today.getDate() + 1;
 }
 
+/** Short day label like "Dec 16". */
+export function shortDayLabel(iso: string): string {
+  const date = dateFromISO(iso);
+  return `${(SHORT_MONTHS[date.getMonth()] ?? '').slice(0, 3)} ${date.getDate()}`;
+}
+
+/** Short labels for a list of days, with the year when it is not this year. */
+export function shortDatesLabel(dates: string[]): string {
+  const year = new Date().getFullYear();
+  return dates
+    .map((iso) => {
+      const label = shortDayLabel(iso);
+      const dateYear = dateFromISO(iso).getFullYear();
+      return dateYear === year ? label : `${label} ${dateYear}`;
+    })
+    .join(', ');
+}
+
 /** "Today", "Yesterday" or "Mon, Dec 8". */
 export function dayLabel(iso: string): string {
   const today = todayISO();
@@ -118,6 +136,25 @@ export function upcomingDays(count: number): string[] {
     days.push(isoOf(date));
   }
   return days;
+}
+
+/** Start (Sunday) and end (Saturday) of the week that holds `iso`. */
+export function weekRange(iso: string): { start: string; end: string } {
+  const start = addDays(iso, -dateFromISO(iso).getDay());
+  return { start, end: addDays(start, 6) };
+}
+
+/** Days left in this week, counting today. */
+export function daysLeftInWeek(iso = todayISO()): number {
+  return 7 - dateFromISO(iso).getDay();
+}
+
+/** Days left in this year, counting today. */
+export function daysLeftInYear(iso = todayISO()): number {
+  const [year] = iso.split('-').map(Number);
+  const start = dateFromISO(iso).getTime();
+  const end = new Date(year ?? 2000, 11, 31).getTime();
+  return Math.round((end - start) / 86400000) + 1;
 }
 
 /** Add days to a YYYY-MM-DD day. */

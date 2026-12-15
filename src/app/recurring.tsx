@@ -5,9 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Card, EmptyState, Label, SearchInput } from '../components/ui';
 import { getCategory } from '../lib/categories';
-import { dayLabel } from '../lib/dates';
+import { shortDatesLabel } from '../lib/dates';
 import { formatMoney, getCurrency } from '../lib/money';
-import { frequencyLabel, monthlyTotal } from '../lib/recurring';
+import { frequencyLabel, monthlyTotal, nextDates } from '../lib/recurring';
 import { matchesSearch } from '../lib/search';
 import { useStore } from '../lib/store';
 import { colors, fonts, radius, text } from '../theme';
@@ -129,9 +129,8 @@ export default function RecurringScreen() {
                         {item.name}
                       </Text>
                       <Text style={[styles.itemMeta, late && { color: colors.danger }]}>
-                        {frequencyLabel(item.frequency)} ·{' '}
-                        {late ? 'overdue · ' : 'due '}
-                        {dayLabel(item.nextDate)}
+                        {frequencyLabel(item.frequency)} · {late ? 'overdue ' : 'due '}
+                        {shortDatesLabel(nextDates(item))}
                       </Text>
                     </View>
                     <Text

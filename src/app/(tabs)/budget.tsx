@@ -11,15 +11,19 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SwipeableTab } from '../../components/SwipeableTab';
-import { Button, Card, Label, ProgressBar } from '../../components/ui';
+import { Button, Card, Label, ProgressBar, Segmented } from '../../components/ui';
 import { getCategory } from '../../lib/categories';
 import {
   currentMonthKey,
   dayLabel,
+  daysInMonth,
   daysLeftInMonth,
-  monthKeyOf,
+  daysLeftInWeek,
+  daysLeftInYear,
   monthLabel,
+  shortDatesLabel,
   todayISO,
+  weekRange,
 } from '../../lib/dates';
 import {
   CURRENCIES,
@@ -29,23 +33,89 @@ import {
   parseAmount,
   parseSignedAmount,
 } from '../../lib/money';
-import { frequencyLabel, plannedInMonth } from '../../lib/recurring';
+import { frequencyLabel, plannedBetween } from '../../lib/recurring';
 import { useStore } from '../../lib/store';
 import { colors, fonts, radius, text } from '../../theme';
 
 type DraftEdit = { base: string; value: string } | null;
 
+type Period = 'weekly' | 'monthly' | 'yearly';
+
+const PERIODS: { value: Period; label: string }[] = [
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'yearly', label: 'Yearly' },
+];
+
+const PERIOD_BUDGET_LABEL: Record<Period, string> = {
+  weekly: 'WEEKLY BUDGET',
+  monthly: 'MONTHLY BUDGET',
+  yearly: 'YEARLY BUDGET',
+};
+
+/** Budget for the selected period, taken from the saved monthly budget. */
+function budgetForPeriod(monthly: number, period: Period): number {
+  if (period === 'weekly') {
+    return Math.round((monthly * 12) / 52);
+  }
+  if (period === 'yearly') {
+    return monthly * 12;
+  }
+  return monthly;
+}
+
+/** Turn a budget typed for the selected period back into a monthly budget. */
+function monthlyFromPeriod(amount: number, period: Period): number {
+  if (period === 'weekly') {
+    return Math.round((amount * 52) / 12);
+  }
+  if (period === 'yearly') {
+    return Math.round(amount / 12);
+  }
+  return amount;
+}
+
 export default function BudgetScreen() {
   const insets = useSafeAreaInsets();
   const { txs, settings, recurring, setBudget, setCurrency, setBalance } = useStore();
   const currency = getCurrency(settings.currency);
+  const [period, setPeriod] = useState<Period>('monthly');
+
+  const today = todayISO();
+  const month = currentMonthKey();
+  const year = today.slice(0, 4);
+  const week = weekRange(today);
+  const rangeStart =
+    period === 'weekly' ? week.start : period === 'monthly' ? `${month}-01` : `${year}-01-01`;
+  const rangeEnd =
+    period === 'weekly'
+      ? week.end
+      : period === 'monthly'
+        ? `${month}-${String(daysInMonth(month)).padStart(2, '0')}`
+        : `${year}-12-31`;
+  const periodFor =
+    period === 'weekly' ? 'this week' : period === 'monthly' ? monthLabel(month) : year;
+  const periodRangeLabel =
+    period === 'weekly'
+      ? shortDatesLabel([week.start, week.end])
+      : period === 'monthly'
+        ? monthLabel(month)
+        : year;
+  const daysLeft =
+    period === 'weekly'
+      ? daysLeftInWeek(today)
+      : period === 'monthly'
+        ? daysLeftInMonth(month)
+        : daysLeftInYear(today);
+  const periodBudget = budgetForPeriod(settings.budget, period);
 
   // A typed draft belongs to one saved value. When that value changes (for example
   // after Delete all data in Settings), the field shows the saved value again.
-  const savedBudgetText = centsToInput(settings.budget);
+  const savedBudgetText = centsToInput(periodBudget);
+  const budgetBase = `${period}|${savedBudgetText}`;
   const [budgetEdit, setBudgetEdit] = useState<DraftEdit>(null);
   const draft =
-    budgetEdit && budgetEdit.base === savedBudgetText ? budgetEdit.value : savedBudgetText;
+    budgetEdit && budgetEdit.base === budgetBase ? budgetEdit.value : savedBudgetText;
   const [savedBudget, setSavedBudget] = useState<number | null>(null);
 
   const balanceBase = `${settings.balanceDate}|${settings.openingBalance}`;
@@ -55,25 +125,24 @@ export default function BudgetScreen() {
     balanceEdit && balanceEdit.base === balanceBase ? balanceEdit.value : savedBalanceText;
   const [savedBalanceBase, setSavedBalanceBase] = useState<string | null>(null);
 
-  const month = currentMonthKey();
   const spent = useMemo(
     () =>
       txs
-        .filter((tx) => tx.type === 'expense' && monthKeyOf(tx.date) === month)
+        .filter(
+          (tx) => tx.type === 'expense' && tx.date >= rangeStart && tx.date <= rangeEnd
+        )
         .reduce((sum, tx) => sum + tx.amount, 0),
-    [txs, month]
+    [txs, rangeStart, rangeEnd]
   );
 
-  // Saved recurring payments that are still due this month count as planned spending.
-  const planned = useMemo(() => plannedInMonth(recurring, month), [recurring, month]);
-  const plannedItems = useMemo(
-    () => [...recurring].sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1)),
-    [recurring]
+  // Recurring payments still due in the selected period count as planned spending.
+  const planned = useMemo(
+    () => plannedBetween(recurring, rangeStart, rangeEnd),
+    [recurring, rangeStart, rangeEnd]
   );
 
   const hasBudget = settings.budget > 0;
-  const remaining = settings.budget - spent - planned.out;
-  const daysLeft = daysLeftInMonth(month);
+  const remaining = periodBudget - spent - planned.out;
   const perDay = remaining > 0 && daysLeft > 0 ? Math.round(remaining / daysLeft) : 0;
   const dirty = draft !== savedBudgetText;
   const saved = savedBudget === settings.budget && !dirty;
@@ -103,9 +172,10 @@ export default function BudgetScreen() {
     if (draft.trim() && cents === null) {
       return;
     }
-    setBudget(cents ?? 0);
+    const monthly = monthlyFromPeriod(cents ?? 0, period);
+    setBudget(monthly);
     setBudgetEdit(null);
-    setSavedBudget(cents ?? 0);
+    setSavedBudget(monthly);
   }
 
   return (
@@ -117,7 +187,12 @@ export default function BudgetScreen() {
         showsVerticalScrollIndicator={false}
       >
       <Text style={text.h1}>Budget</Text>
-      <Text style={styles.subtitle}>Your balance and your monthly limit.</Text>
+      <Text style={styles.subtitle}>Your balance and your spending limit.</Text>
+
+      <View style={styles.periodWrap}>
+        <Segmented options={PERIODS} value={period} onChange={setPeriod} />
+        <Text style={styles.periodLabel}>{periodRangeLabel}</Text>
+      </View>
 
       <Card style={styles.card}>
         <Label>CURRENT BALANCE</Label>
@@ -155,19 +230,19 @@ export default function BudgetScreen() {
       </Card>
 
       <Card style={styles.card}>
-        <Label>MONTHLY BUDGET</Label>
+        <Label>{PERIOD_BUDGET_LABEL[period]}</Label>
         <View style={styles.inputRow}>
           <Text style={styles.symbol}>{currency.symbol}</Text>
           <TextInput
             value={draft}
-            onChangeText={(value) => setBudgetEdit({ base: savedBudgetText, value })}
+            onChangeText={(value) => setBudgetEdit({ base: budgetBase, value })}
             placeholder="0.00"
             placeholderTextColor={colors.faint}
             keyboardType="decimal-pad"
             inputMode="decimal"
             style={styles.input}
             maxLength={12}
-            accessibilityLabel="Monthly budget amount"
+            accessibilityLabel={`${period} budget amount`}
           />
         </View>
         {budgetInvalid ? (
@@ -176,7 +251,7 @@ export default function BudgetScreen() {
           <Text style={styles.hint}>
             {saved
               ? 'Budget saved.'
-              : 'Leave empty or 0 to turn the budget off.'}
+              : 'Leave empty or 0 to turn the budget off. Weekly and yearly amounts scale from your monthly budget.'}
           </Text>
         )}
         <Button
@@ -194,7 +269,7 @@ export default function BudgetScreen() {
               <Text style={styles.linkText}>Manage</Text>
             </Pressable>
           </View>
-          {plannedItems.length === 0 ? (
+          {recurring.length === 0 ? (
             <>
               <Text style={styles.hint}>
                 No recurring payments yet. Add one here, or tick Recurring when you add an entry.
@@ -205,10 +280,14 @@ export default function BudgetScreen() {
                 onPress={() => router.push('/recurring-form')}
               />
             </>
+          ) : planned.occurrences.length === 0 ? (
+            <Text style={styles.hint}>
+              No recurring payments are planned for {periodFor}.
+            </Text>
           ) : (
             <>
               <Text style={styles.hint}>
-                Planned for {monthLabel(month)}:{' '}
+                Planned for {periodFor}:{' '}
                 <Text style={[text.pixel, text.debit]}>
                   {formatMoney(planned.out, currency.code)}
                 </Text>{' '}
@@ -224,12 +303,12 @@ export default function BudgetScreen() {
                 ) : null}
                 . This is taken off your budget below.
               </Text>
-              {plannedItems.map((item, index) => {
+              {planned.occurrences.map(({ item, date }, index) => {
                 const category = getCategory(item.categoryId);
                 const income = item.type === 'income';
                 return (
                   <Pressable
-                    key={item.id}
+                    key={`${item.id}-${date}`}
                     onPress={() =>
                       router.push({ pathname: '/recurring-form', params: { id: item.id } })
                     }
@@ -248,7 +327,7 @@ export default function BudgetScreen() {
                         {item.name}
                       </Text>
                       <Text style={styles.planMeta} numberOfLines={1}>
-                        {frequencyLabel(item.frequency)} · {dayLabel(item.nextDate)}
+                        {frequencyLabel(item.frequency)} · {shortDatesLabel([date])}
                       </Text>
                     </View>
                     <Text
@@ -275,7 +354,7 @@ export default function BudgetScreen() {
               <Text style={styles.perDay}> / day</Text>
             </Text>
             <ProgressBar
-              progress={settings.budget > 0 ? (spent + planned.out) / settings.budget : 0}
+              progress={periodBudget > 0 ? (spent + planned.out) / periodBudget : 0}
               color={remaining < 0 ? colors.danger : colors.accent}
             />
             <Text style={styles.hint}>
@@ -293,27 +372,27 @@ export default function BudgetScreen() {
                 </Text>
               ) : null}{' '}
               of{' '}
-              <Text style={text.pixel}>{formatMoney(settings.budget, currency.code)}</Text> in{' '}
-              {monthLabel(month)}.
+              <Text style={text.pixel}>{formatMoney(periodBudget, currency.code)}</Text> for{' '}
+              {periodFor}.
               {remaining < 0 ? (
                 <Text>
                   {' '}You are{' '}
                   <Text style={[text.pixel, text.debit]}>
                     {formatMoney(Math.abs(remaining), currency.code)}
                   </Text>{' '}
-                  over.
+                  over for {periodFor}.
                 </Text>
               ) : (
                 ` ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left.`
               )}
             </Text>
             {perDay === 0 && remaining > 0 ? (
-              <Text style={styles.hint}>The month is over, so there is no daily rate.</Text>
+              <Text style={styles.hint}>No days are left in this period, so there is no daily rate.</Text>
             ) : null}
           </>
         ) : (
           <Text style={styles.hint}>
-            Set a monthly budget to see how much you can spend each day.
+            Set a budget to see how much you can spend each day.
           </Text>
         )}
       </Card>
@@ -362,6 +441,15 @@ const styles = StyleSheet.create({
   subtitle: {
     ...text.small,
     marginTop: 8,
+    marginLeft: 2,
+  },
+  periodWrap: {
+    marginTop: 14,
+    gap: 8,
+  },
+  periodLabel: {
+    ...text.small,
+    fontSize: 12,
     marginLeft: 2,
   },
   card: {

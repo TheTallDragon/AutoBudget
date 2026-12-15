@@ -38,6 +38,27 @@ export function firstDueAfter(start: string, frequency: Frequency, today: string
   return next;
 }
 
+/** The next `count` due days of an item, starting with `nextDate`. */
+export function nextDates(
+  item: Pick<Recurring, 'nextDate' | 'frequency'>,
+  count = 2
+): string[] {
+  const dates: string[] = [];
+  if (!isCalendarDay(item.nextDate)) {
+    return dates;
+  }
+  let next = item.nextDate;
+  for (let index = 0; index < count; index += 1) {
+    dates.push(next);
+    const after = advanceDate(next, item.frequency);
+    if (after <= next) {
+      break;
+    }
+    next = after;
+  }
+  return dates;
+}
+
 /** Due days of a recurring item that fall in the given month (YYYY-MM), soonest first. */
 export function occurrencesInMonth(
   item: Pick<Recurring, 'nextDate' | 'frequency'>,
@@ -67,6 +88,70 @@ export function occurrencesInMonth(
     guard += 1;
   }
   return dates;
+}
+
+/** Due days of a recurring item between `start` and `end`, both included, soonest first. */
+export function occurrencesBetween(
+  item: Pick<Recurring, 'nextDate' | 'frequency'>,
+  start: string,
+  end: string
+): string[] {
+  const dates: string[] = [];
+  if (!isCalendarDay(item.nextDate) || !isCalendarDay(start) || !isCalendarDay(end) || start > end) {
+    return dates;
+  }
+  let next = item.nextDate;
+  let guard = 0;
+  while (next < start && guard < 600) {
+    const after = advanceDate(next, item.frequency);
+    if (after <= next) {
+      return dates;
+    }
+    next = after;
+    guard += 1;
+  }
+  while (next <= end && guard < 600) {
+    dates.push(next);
+    const after = advanceDate(next, item.frequency);
+    if (after <= next) {
+      break;
+    }
+    next = after;
+    guard += 1;
+  }
+  return dates;
+}
+
+/** Every planned recurring date between `start` and `end`, with totals for that range. */
+export function plannedBetween(
+  items: Recurring[],
+  start: string,
+  end: string
+): {
+  out: number;
+  in: number;
+  occurrences: { item: Recurring; date: string }[];
+} {
+  const occurrences: { item: Recurring; date: string }[] = [];
+  let out = 0;
+  let incoming = 0;
+  for (const item of items) {
+    for (const date of occurrencesBetween(item, start, end)) {
+      occurrences.push({ item, date });
+      if (item.type === 'expense') {
+        out += item.amount;
+      } else {
+        incoming += item.amount;
+      }
+    }
+  }
+  occurrences.sort((a, b) => {
+    if (a.date !== b.date) {
+      return a.date < b.date ? -1 : 1;
+    }
+    return a.item.name < b.item.name ? -1 : 1;
+  });
+  return { out, in: incoming, occurrences };
 }
 
 /** Total planned recurring money out and in for one month (YYYY-MM). */
