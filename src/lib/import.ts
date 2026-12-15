@@ -104,13 +104,25 @@ export function buildPreview(
   invalid: number,
   existing: Tx[]
 ): ImportPreview {
-  const recorded = new Set<string>();
-  const recordedByAmount = new Set<string>();
+  // Counts, not sets: a statement can hold the same purchase more than once.
+  const recorded = new Map<string, number>();
+  const recordedByAmount = new Map<string, number>();
   const autoPosted: { key: string; signed: number; date: string; used: boolean }[] = [];
+  const count = (map: Map<string, number>, key: string) => {
+    map.set(key, (map.get(key) ?? 0) + 1);
+  };
+  const take = (map: Map<string, number>, key: string): boolean => {
+    const left = map.get(key) ?? 0;
+    if (left <= 0) {
+      return false;
+    }
+    map.set(key, left - 1);
+    return true;
+  };
   for (const tx of existing) {
     const signed = tx.type === 'income' ? tx.amount : -tx.amount;
-    recorded.add(keyOf(tx.date, signed, tx.note));
-    recordedByAmount.add(`${tx.date}|${signed}`);
+    count(recorded, keyOf(tx.date, signed, tx.note));
+    count(recordedByAmount, `${tx.date}|${signed}`);
     if (tx.source === 'recurring') {
       autoPosted.push({ key: merchantKey(tx.note), signed, date: tx.date, used: false });
     }
@@ -137,7 +149,6 @@ export function buildPreview(
   };
 
   const preview: PreviewRow[] = [];
-  const seen = new Set<string>();
   let matched = 0;
   let debits = 0;
   let credits = 0;
@@ -149,12 +160,10 @@ export function buildPreview(
     // Try the loose recurring match first so one auto-logged entry is only used once.
     const already =
       matchesAutoPosted(row.date, row.amount, row.description) ||
-      recorded.has(key) ||
-      (recordedByAmount.has(`${row.date}|${row.amount}`) && row.description.length === 0);
-    const duplicateInFile = seen.has(key);
-    seen.add(key);
+      take(recorded, key) ||
+      (row.description.length === 0 && take(recordedByAmount, `${row.date}|${row.amount}`));
 
-    if (already || duplicateInFile) {
+    if (already) {
       matched += 1;
       continue;
     }

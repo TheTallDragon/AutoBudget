@@ -43,7 +43,7 @@ type StoreValue = {
   addTx: (input: NewTx) => void;
   updateTx: (id: string, input: NewTx) => void;
   deleteTx: (id: string) => void;
-  importStatement: (entries: NewTx[], statement: NewStatement) => void;
+  importStatements: (batch: { entries: NewTx[]; statement: NewStatement }[]) => void;
   addRecurring: (input: NewRecurring) => void;
   updateRecurring: (id: string, input: NewRecurring) => void;
   deleteRecurring: (id: string) => void;
@@ -348,17 +348,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [saveState]
   );
 
-  const importStatement = useCallback(
-    (entries: NewTx[], statement: NewStatement) => {
+  const importStatements = useCallback(
+    (batch: { entries: NewTx[]; statement: NewStatement }[]) => {
       const now = Date.now();
-      const created = entries.map((entry, index) => ({
-        ...entry,
-        id: `${makeId()}-${index}`,
-        createdAt: now,
-      }));
+      const created = batch.flatMap(({ entries }, fileIndex) =>
+        entries.map((entry, index) => ({
+          ...entry,
+          id: `${makeId()}-${fileIndex}-${index}`,
+          createdAt: now,
+        }))
+      );
       saveState({ txs: sortTxs([...created, ...latest.current.txs]) });
       setStatements((list) =>
-        [{ ...statement, id: makeId(), importedAt: now }, ...list].slice(0, 12)
+        [
+          ...batch.map(({ statement }) => ({ ...statement, id: makeId(), importedAt: now })),
+          ...list,
+        ].slice(0, 12)
       );
       pulseFor(created);
     },
@@ -466,7 +471,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       addTx,
       updateTx,
       deleteTx,
-      importStatement,
+      importStatements,
       addRecurring,
       updateRecurring,
       deleteRecurring,
@@ -486,7 +491,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       addTx,
       updateTx,
       deleteTx,
-      importStatement,
+      importStatements,
       addRecurring,
       updateRecurring,
       deleteRecurring,

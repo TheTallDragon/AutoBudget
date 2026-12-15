@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import type { DocumentPickerAsset } from 'expo-document-picker';
 import { File as ExpoFile } from 'expo-file-system';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -21,13 +22,20 @@ import {
   readStatementRows,
   type ColumnMap,
   type CsvTable,
+  type StatementRow,
 } from '../lib/csv';
-import { buildPreview, previewToNewTxs, type ImportPreview } from '../lib/import';
-import { extractPdfLines, readPdfStatementRows } from '../lib/pdf';
+import {
+  buildPreview,
+  previewToNewTxs,
+  type ImportPreview,
+  type PreviewRow,
+} from '../lib/import';
+import { readPdfStatement } from '../lib/pdf-extract';
 import { dayLabel, monthKeyOf } from '../lib/dates';
 import { formatMoney, getCurrency } from '../lib/money';
 import { detectRecurring, type RecurringCandidate } from '../lib/recurring-detect';
 import { useStore } from '../lib/store';
+import type { Tx } from '../lib/types';
 import { colors, fonts, radius, text } from '../theme';
 
 type Field = 'date' | 'description' | 'amount' | 'debit' | 'credit';
@@ -87,18 +95,100 @@ function dateList(dates: string[]): string {
   return [shortDate(first), '…', ...dates.slice(-2).map(shortDate)].join(' · ');
 }
 
+type PickedFile = {
+  id: string;
+  name: string;
+  kind: 'csv' | 'pdf';
+  rows: StatementRow[];
+  invalid: number;
+  dayFirst: boolean;
+  pages?: number;
+  lines?: number;
+  preview: ImportPreview;
+  error?: string;
+};
+
+function emptyPreview(): ImportPreview {
+  return {
+    rows: [],
+    fresh: [],
+    matched: 0,
+    invalid: 0,
+    debits: 0,
+    credits: 0,
+    from: '',
+    to: '',
+  };
+}
+
+function combinePreviews(list: ImportPreview[]): ImportPreview {
+  const from = list
+    .map((item) => item.from)
+    .filter(Boolean)
+    .sort()[0] ?? '';
+  const toDates = list
+    .map((item) => item.to)
+    .filter(Boolean)
+    .sort();
+  return {
+    rows: list.flatMap((item) => item.rows),
+    fresh: list.flatMap((item) => item.fresh),
+    matched: list.reduce((sum, item) => sum + item.matched, 0),
+    invalid: list.reduce((sum, item) => sum + item.invalid, 0),
+    debits: list.reduce((sum, item) => sum + item.debits, 0),
+    credits: list.reduce((sum, item) => sum + item.credits, 0),
+    from,
+    to: toDates[toDates.length - 1] ?? '',
+  };
+}
+
+/** Rows already accepted from earlier files, so two files cannot add the same entry. */
+function rowsToExisting(rows: PreviewRow[]): Tx[] {
+  return rows.map((row, index) => ({
+    id: `batch-${index}-${row.date}-${row.amount}`,
+    type: row.type,
+    amount: row.amount,
+    categoryId: row.categoryId,
+    note: row.description,
+    date: row.date,
+    createdAt: 0,
+    source: 'import',
+  }));
+}
+
+/** Read a CSV in a batch. A file that needs column help is reported, not guessed. */
+function parseCsvForBatch(content: string): {
+  rows: StatementRow[];
+  invalid: number;
+  dayFirst: boolean;
+} {
+  const parsed = parseCsv(content);
+  if (parsed.rows.length === 0 || parsed.headers.length === 0) {
+    throw new Error('This file has no rows.');
+  }
+  const map = guessColumns(parsed);
+  if (map.date < 0 || (map.amount < 0 && map.debit < 0 && map.credit < 0)) {
+    throw new Error('Could not find the date and amount columns. Import this file alone to match the columns.');
+  }
+  const dayFirst = detectDayFirst(parsed.rows.map((row) => row[map.date] ?? ''));
+  const { rows, invalid } = readStatementRows(parsed, map, dayFirst);
+  return { rows, invalid, dayFirst };
+}
+
 export default function ImportScreen() {
   const insets = useSafeAreaInsets();
-  const { txs, settings, recurring, statements, importStatement, addRecurring } = useStore();
+  const { txs, settings, recurring, statements, importStatements, addRecurring } = useStore();
   const currency = getCurrency(settings.currency);
 
   const [table, setTable] = useState<CsvTable | null>(null);
   const [map, setMap] = useState<ColumnMap | null>(null);
-  const [source, setSource] = useState<'csv' | 'pdf' | null>(null);
+  const [source, setSource] = useState<'csv' | 'pdf' | 'batch' | null>(null);
+  const [files, setFiles] = useState<PickedFile[]>([]);
   const [pdfInfo, setPdfInfo] = useState<{
     lines: number;
     skipped: number;
     balanceFound: boolean;
+    pages?: number;
   } | null>(null);
   const [dayFirst, setDayFirst] = useState(true);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -106,12 +196,26 @@ export default function ImportScreen() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showColumns, setShowColumns] = useState(false);
-  const [done, setDone] = useState<{ added: number; matched: number; recurring: number } | null>(
-    null
-  );
+  const [done, setDone] = useState<{
+    added: number;
+    matched: number;
+    recurring: number;
+    files?: number;
+  } | null>(null);
   // Only ticked or unticked items are stored here. The rest follow the app's guess:
   // payments that look recurring start ticked, the others start unticked.
   const [recurringOverrides, setRecurringOverrides] = useState<Record<string, boolean>>({});
+
+  function clearPreview() {
+    setPreview(null);
+    setFiles([]);
+    setTable(null);
+    setMap(null);
+    setSource(null);
+    setPdfInfo(null);
+    setFilename('');
+    setShowColumns(false);
+  }
 
   const candidates = useMemo(
     () => (preview ? detectRecurring(txs, preview.fresh, recurring) : []),
@@ -142,7 +246,8 @@ export default function ImportScreen() {
 
   function refresh(nextTable: CsvTable, nextMap: ColumnMap, nextDayFirst: boolean) {
     if (nextMap.date < 0 || (nextMap.amount < 0 && nextMap.debit < 0 && nextMap.credit < 0)) {
-      setPreview(null);
+      // Keep the screen open so the column picker can still be used.
+      setPreview(emptyPreview());
       return;
     }
     const { rows, invalid } = readStatementRows(nextTable, nextMap, nextDayFirst);
@@ -150,6 +255,7 @@ export default function ImportScreen() {
   }
 
   function loadText(content: string, name: string) {
+    clearPreview();
     setError('');
     setDone(null);
     setRecurringOverrides({});
@@ -163,6 +269,7 @@ export default function ImportScreen() {
     setTable(parsed);
     setMap(nextMap);
     setSource('csv');
+    setFiles([]);
     setPdfInfo(null);
     setDayFirst(nextDayFirst);
     setFilename(name);
@@ -170,21 +277,23 @@ export default function ImportScreen() {
     refresh(parsed, nextMap, nextDayFirst);
   }
 
-  function loadPdf(bytes: Uint8Array, name: string) {
+  async function loadPdf(bytes: Uint8Array, name: string) {
+    clearPreview();
     setError('');
     setDone(null);
     setRecurringOverrides({});
-    const extract = extractPdfLines(bytes);
-    const parsed = readPdfStatementRows(extract.lines);
+    const { extract, parsed } = await readPdfStatement(bytes);
     setTable(null);
     setMap(null);
     setSource('pdf');
+    setFiles([]);
     setFilename(name);
     setDayFirst(parsed.dayFirst);
     setPdfInfo({
       lines: extract.lines.length,
       skipped: parsed.skipped,
       balanceFound: parsed.balanceFound,
+      pages: extract.pages,
     });
     setShowColumns(false);
     if (parsed.rows.length === 0) {
@@ -197,11 +306,121 @@ export default function ImportScreen() {
     setPreview(buildPreview(parsed.rows, parsed.skipped, txs));
   }
 
+  async function readAssetBytes(asset: DocumentPickerAsset): Promise<Uint8Array> {
+    if (asset.file) {
+      return new Uint8Array(await asset.file.arrayBuffer());
+    }
+    return new Uint8Array(await new ExpoFile(asset.uri).arrayBuffer());
+  }
+
+  async function readAssetText(asset: DocumentPickerAsset): Promise<string> {
+    if (asset.file) {
+      return asset.file.text();
+    }
+    return new ExpoFile(asset.uri).text();
+  }
+
+  async function loadBatch(assets: DocumentPickerAsset[]) {
+    clearPreview();
+    setError('');
+    setDone(null);
+    setRecurringOverrides({});
+    const picked: PickedFile[] = [];
+    const priorNew: Tx[] = [];
+    const failures: string[] = [];
+
+    for (let index = 0; index < assets.length; index += 1) {
+      const asset = assets[index];
+      if (!asset) continue;
+      const name = asset.name || `statement ${index + 1}`;
+      const isPdf = /\.pdf$/i.test(name) || asset.mimeType === 'application/pdf';
+      try {
+        let rows: StatementRow[] = [];
+        let invalid = 0;
+        let dayFirst = true;
+        let pages: number | undefined;
+        let lines: number | undefined;
+
+        if (isPdf) {
+          const { extract, parsed } = await readPdfStatement(await readAssetBytes(asset));
+          rows = parsed.rows;
+          invalid = parsed.skipped;
+          dayFirst = parsed.dayFirst;
+          pages = extract.pages;
+          lines = extract.lines.length;
+          if (rows.length === 0) {
+            throw new Error('No transactions were found in this PDF.');
+          }
+        } else {
+          const parsed = parseCsvForBatch(await readAssetText(asset));
+          rows = parsed.rows;
+          invalid = parsed.invalid;
+          dayFirst = parsed.dayFirst;
+          if (rows.length === 0) {
+            throw new Error('No transactions were found in this CSV.');
+          }
+        }
+
+        const filePreview = buildPreview(rows, invalid, [...txs, ...priorNew]);
+        picked.push({
+          id: `${index}-${name}`,
+          name,
+          kind: isPdf ? 'pdf' : 'csv',
+          rows,
+          invalid,
+          dayFirst,
+          pages,
+          lines,
+          preview: filePreview,
+        });
+        priorNew.push(...rowsToExisting(filePreview.fresh));
+      } catch (error) {
+        const message =
+          error instanceof Error && error.message ? error.message : 'Could not read this file.';
+        failures.push(`${name}: ${message}`);
+        picked.push({
+          id: `${index}-${name}`,
+          name,
+          kind: isPdf ? 'pdf' : 'csv',
+          rows: [],
+          invalid: 0,
+          dayFirst: true,
+          preview: emptyPreview(),
+          error: message,
+        });
+      }
+    }
+
+    setFiles(picked);
+    const good = picked.filter((file) => !file.error);
+    if (good.length === 0) {
+      setPreview(emptyPreview());
+      setSource('batch');
+      setError('None of the files could be read. Check that each file is a text based PDF or a CSV export.');
+      return;
+    }
+
+    setPreview(combinePreviews(good.map((file) => file.preview)));
+    setSource('batch');
+    setFilename(`${good.length} ${good.length === 1 ? 'file' : 'files'}`);
+    setDayFirst(good[0]?.dayFirst ?? true);
+    setPdfInfo(null);
+    setShowColumns(false);
+    setTable(null);
+    setMap(null);
+    if (failures.length > 0) {
+      setError(
+        `${failures.length} ${failures.length === 1 ? 'file was' : 'files were'} skipped. ${failures.join(' ')}`
+      );
+    }
+  }
+
   async function pickFile() {
     setBusy(true);
     setError('');
     try {
       const result = await DocumentPicker.getDocumentAsync({
+        multiple: true,
         type: [
           'text/csv',
           'text/comma-separated-values',
@@ -214,29 +433,26 @@ export default function ImportScreen() {
       if (result.canceled) {
         return;
       }
-      const asset = result.assets[0];
-      if (!asset) {
+      const assets = result.assets;
+      if (assets.length === 0) {
         return;
       }
-      const name = asset.name || 'statement';
-      const isPdf = /\.pdf$/i.test(name) || asset.mimeType === 'application/pdf';
-      if (isPdf) {
-        let bytes: Uint8Array;
-        if (asset.file) {
-          bytes = new Uint8Array(await asset.file.arrayBuffer());
-        } else {
-          const file = new ExpoFile(asset.uri);
-          bytes = new Uint8Array(await file.arrayBuffer());
+      if (assets.length === 1) {
+        const asset = assets[0];
+        if (!asset) return;
+        const name = asset.name || 'statement';
+        const isPdf = /\.pdf$/i.test(name) || asset.mimeType === 'application/pdf';
+        if (isPdf) {
+          await loadPdf(await readAssetBytes(asset), name);
+          return;
         }
-        loadPdf(bytes, name);
+        loadText(await readAssetText(asset), name);
         return;
       }
-      const content = asset.file
-        ? await asset.file.text()
-        : await new ExpoFile(asset.uri).text();
-      loadText(content, name);
+      await loadBatch(assets);
     } catch {
-      setError('Could not read that file. Try a CSV or PDF export from your bank.');
+      clearPreview();
+      setError('Could not read those files. Try CSV or PDF exports from your bank.');
     } finally {
       setBusy(false);
     }
@@ -262,16 +478,65 @@ export default function ImportScreen() {
     if (!preview) {
       return;
     }
-    importStatement(previewToNewTxs(preview.fresh), {
-      filename: filename || 'Statement.csv',
-      month: monthKeyOf(preview.to),
-      from: preview.from,
-      to: preview.to,
-      added: preview.fresh.length,
-      matched: preview.matched,
-      debits: preview.debits,
-      credits: preview.credits,
-    });
+
+    if (source === 'batch' && files.length > 0) {
+      const good = files.filter((file) => !file.error && file.rows.length > 0);
+      const batch = good.map((file) => {
+        const dates = file.rows.map((row) => row.date).sort();
+        const from = dates[0] ?? '';
+        const to = dates[dates.length - 1] ?? '';
+        return {
+          entries: previewToNewTxs(file.preview.fresh),
+          statement: {
+            filename: file.name,
+            month: monthKeyOf(to || from),
+            from,
+            to,
+            added: file.preview.fresh.length,
+            matched: file.preview.matched,
+            debits: file.preview.debits,
+            credits: file.preview.credits,
+          },
+        };
+      });
+      importStatements(batch);
+      for (const item of chosenRecurring) {
+        addRecurring({
+          name: item.name,
+          amount: item.amount,
+          categoryId: item.categoryId,
+          type: item.type,
+          frequency: item.frequency,
+          nextDate: item.nextDate,
+          note: item.name,
+        });
+      }
+      setDone({
+        added: preview.fresh.length,
+        matched: preview.matched,
+        recurring: chosenRecurring.length,
+        files: batch.length,
+      });
+      clearPreview();
+      setRecurringOverrides({});
+      return;
+    }
+
+    importStatements([
+      {
+        entries: previewToNewTxs(preview.fresh),
+        statement: {
+          filename: filename || 'Statement.csv',
+          month: monthKeyOf(preview.to || preview.from),
+          from: preview.from,
+          to: preview.to,
+          added: preview.fresh.length,
+          matched: preview.matched,
+          debits: preview.debits,
+          credits: preview.credits,
+        },
+      },
+    ]);
     for (const item of chosenRecurring) {
       addRecurring({
         name: item.name,
@@ -288,16 +553,13 @@ export default function ImportScreen() {
       matched: preview.matched,
       recurring: chosenRecurring.length,
     });
-    setPreview(null);
-    setTable(null);
-    setMap(null);
-    setSource(null);
-    setPdfInfo(null);
+    clearPreview();
     setRecurringOverrides({});
   }
 
   const hasFile =
-    preview !== null && (source === 'pdf' || (table !== null && map !== null));
+    preview !== null &&
+    (source === 'batch' ? files.length > 0 : source === 'pdf' || (table !== null && map !== null));
   const canImport = preview !== null && (preview.fresh.length > 0 || chosenRecurring.length > 0);
 
   return (
@@ -306,7 +568,7 @@ export default function ImportScreen() {
         <Pressable onPress={() => router.back()} hitSlop={8} accessibilityRole="button">
           <Text style={styles.cancel}>Close</Text>
         </Pressable>
-        <Text style={styles.title}>Import statement</Text>
+        <Text style={styles.title}>Import statements</Text>
         <View style={styles.headerSpacer} />
       </View>
 
@@ -316,13 +578,15 @@ export default function ImportScreen() {
       >
         {done ? (
           <Card style={styles.card}>
-            <Text style={styles.successTitle}>Statement imported</Text>
+            <Text style={styles.successTitle}>
+              {done.files && done.files > 1 ? 'Statements imported' : 'Statement imported'}
+            </Text>
             <Text style={styles.body}>
               {done.added === 0
                 ? done.recurring > 0
-                  ? 'Every line in this file was already recorded.'
-                  : 'Every line in this file was already recorded. Nothing changed.'
-                : `Added ${done.added} ${done.added === 1 ? 'entry' : 'entries'}.`}
+                  ? `Every line in ${done.files && done.files > 1 ? 'these files' : 'this file'} was already recorded.`
+                  : `Every line in ${done.files && done.files > 1 ? 'these files' : 'this file'} was already recorded. Nothing changed.`
+                : `Added ${done.added} ${done.added === 1 ? 'entry' : 'entries'}${done.files && done.files > 1 ? ` from ${done.files} files` : ''}.`}
               {done.matched > 0
                 ? ` ${done.matched} ${done.matched === 1 ? 'line was' : 'lines were'} already recorded.`
                 : ''}
@@ -334,15 +598,16 @@ export default function ImportScreen() {
           </Card>
         ) : (
           <Card style={styles.card}>
-            <Label>STEP 1 · PICK YOUR FILE</Label>
+            <Label>STEP 1 · PICK YOUR FILES</Label>
             <Text style={styles.body}>
-              Export a CSV or PDF statement from your bank app or website, then pick it
-              here. The app reads the text in the PDF. Import each month as you get it:
-              the app reads this file and earlier entries to find payments that repeat.
+              Export one or more CSV or PDF statements from your bank app or website,
+              then pick them here. You can select several months at once. The app reads
+              the text in each PDF and compares the files with earlier entries to find
+              payments that repeat.
             </Text>
             {filename ? <Text style={styles.filename}>{filename}</Text> : null}
             <Button
-              label={busy ? 'Opening…' : hasFile ? 'Choose another file' : 'Choose statement file'}
+              label={busy ? 'Reading…' : hasFile ? 'Choose other files' : 'Choose statement files'}
               onPress={pickFile}
               disabled={busy}
             />
@@ -373,10 +638,16 @@ export default function ImportScreen() {
                 />
               </View>
               <Text style={styles.meta}>
-                {preview.from === preview.to
-                  ? dayLabel(preview.from)
-                  : `${dayLabel(preview.from)} to ${dayLabel(preview.to)}`}{' '}
-                · dates read as {dateOrderLabel(dayFirst)}
+                {preview.from && preview.to ? (
+                  <>
+                    {preview.from === preview.to
+                      ? dayLabel(preview.from)
+                      : `${dayLabel(preview.from)} to ${dayLabel(preview.to)}`}
+                    {source === 'batch' ? '' : ` · dates read as ${dateOrderLabel(dayFirst)}`}
+                  </>
+                ) : (
+                  `No new entries in ${source === 'batch' ? 'these files' : 'this file'}`
+                )}
               </Text>
               <Text style={styles.meta}>
                 {preview.matched} already recorded and skipped
@@ -384,7 +655,10 @@ export default function ImportScreen() {
               </Text>
               {source === 'pdf' && pdfInfo ? (
                 <Text style={styles.meta}>
-                  Read {pdfInfo.lines} text lines from the PDF.
+                  Read {pdfInfo.lines} text lines from{' '}
+                  {pdfInfo.pages
+                    ? `${pdfInfo.pages} ${pdfInfo.pages === 1 ? 'page' : 'pages'}`
+                    : 'the PDF'}.
                   {pdfInfo.balanceFound
                     ? ''
                     : ' No balance column found, so check the signs below.'}
@@ -395,13 +669,36 @@ export default function ImportScreen() {
                   No description column found. Imported entries will use the category name.
                 </Text>
               ) : null}
-              {settings.balanceDate && preview.from < settings.balanceDate ? (
+              {preview.from && settings.balanceDate && preview.from < settings.balanceDate ? (
                 <Text style={styles.meta}>
                   Entries before {dayLabel(settings.balanceDate)} appear in History but do not
                   change your balance.
                 </Text>
               ) : null}
             </Card>
+
+            {source === 'batch' ? (
+              <Card style={styles.card}>
+                <Label>FILES</Label>
+                {files.map((file) => (
+                  <View key={file.id} style={styles.fileRow}>
+                    <View style={styles.fileInfo}>
+                      <Text style={styles.fileName} numberOfLines={1}>
+                        {file.name}
+                      </Text>
+                      <Text style={styles.meta}>
+                        {file.kind === 'pdf'
+                          ? `PDF${file.pages ? ` · ${file.pages} ${file.pages === 1 ? 'page' : 'pages'}` : ''}`
+                          : 'CSV'}
+                        {file.error
+                          ? ` · ${file.error}`
+                          : ` · ${file.rows.length} rows · ${file.preview.fresh.length} new · ${file.preview.matched} already recorded · dates read as ${dateOrderLabel(file.dayFirst)}`}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            ) : null}
 
             {preview.fresh.length > 0 ? (
               <Card style={styles.card}>
@@ -433,10 +730,11 @@ export default function ImportScreen() {
               <Card style={styles.card}>
                 <Label>RECURRING PAYMENTS</Label>
                 <Text style={styles.body}>
-                  All payments in this file and earlier entries, grouped by name and
-                  amount. The app marks the ones that repeat. Ticked items are saved as
-                  recurring payments when you import. Untick the ones that are not
-                  recurring, or tick ones the app missed.
+                  All payments in {source === 'batch' ? 'these files' : 'this file'} and
+                  earlier entries, grouped by name and amount. The app marks the ones
+                  that repeat. Ticked items are saved as recurring payments when you
+                  import. Untick the ones that are not recurring, or tick ones the app
+                  missed.
                 </Text>
                 {candidates.map((item) => {
                   const category = getCategory(item.categoryId);
@@ -548,11 +846,11 @@ export default function ImportScreen() {
               </Card>
             ) : null}
           </>
-        ) : (
+        ) : done ? null : (
           <Card style={styles.card}>
             <Label>STEP 2 · CHECK THE NUMBERS</Label>
             <Text style={styles.meta}>
-              After you pick a file, the app shows what is new and what you already
+              After you pick files, the app shows what is new and what you already
               recorded. You confirm before anything is saved.
             </Text>
           </Card>
@@ -853,5 +1151,22 @@ const styles = StyleSheet.create({
   statementMonth: {
     color: colors.faint,
     fontSize: 11,
+  },
+  fileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  fileInfo: {
+    flex: 1,
+    gap: 3,
+  },
+  fileName: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

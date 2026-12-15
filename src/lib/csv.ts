@@ -164,7 +164,8 @@ export function detectDayFirst(values: string[]): boolean {
   let firstOverTwelve = 0;
   let secondOverTwelve = 0;
   for (const value of values) {
-    const match = value.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
+    // Accept dates with or without a year, for example 18/11 or 11/18.
+    const match = value.trim().match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?/);
     if (!match) continue;
     if (Number(match[1]) > 12) firstOverTwelve += 1;
     if (Number(match[2]) > 12) secondOverTwelve += 1;
