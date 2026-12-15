@@ -5,8 +5,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SwipeableTab } from '../../components/SwipeableTab';
 import { TransactionRow } from '../../components/TransactionRow';
-import { Card, EmptyState, MonthSwitcher, Segmented } from '../../components/ui';
+import { Card, EmptyState, MonthSwitcher, SearchInput, Segmented } from '../../components/ui';
+import { getCategory } from '../../lib/categories';
 import { currentMonthKey, dayLabel, monthKeyOf, monthLabel } from '../../lib/dates';
+import { matchesSearch } from '../../lib/search';
 import { useEntrySheet } from '../../lib/entry-sheet';
 import { formatMoney, getCurrency } from '../../lib/money';
 import { useStore } from '../../lib/store';
@@ -34,31 +36,44 @@ export default function HistoryScreen() {
   const currency = getCurrency(settings.currency);
   const [month, setMonth] = useState(currentMonthKey());
   const [filter, setFilter] = useState<Filter>('all');
+  const [query, setQuery] = useState('');
+  const searching = query.trim().length > 0;
 
   const monthTxs = useMemo(
     () => txs.filter((tx) => monthKeyOf(tx.date) === month),
     [txs, month]
   );
 
+  // A search looks at every month, not only the month on screen.
+  const searched = useMemo(
+    () =>
+      searching
+        ? txs.filter((tx) =>
+            matchesSearch(query, [tx.note, getCategory(tx.categoryId).name], tx.amount)
+          )
+        : monthTxs,
+    [searching, txs, monthTxs, query]
+  );
+
   const filtered = useMemo(
-    () => (filter === 'all' ? monthTxs : monthTxs.filter((tx) => tx.type === filter)),
-    [monthTxs, filter]
+    () => (filter === 'all' ? searched : searched.filter((tx) => tx.type === filter)),
+    [searched, filter]
   );
 
   const spent = useMemo(
     () =>
-      monthTxs
+      searched
         .filter((tx) => tx.type === 'expense')
         .reduce((sum, tx) => sum + tx.amount, 0),
-    [monthTxs]
+    [searched]
   );
 
   const income = useMemo(
     () =>
-      monthTxs
+      searched
         .filter((tx) => tx.type === 'income')
         .reduce((sum, tx) => sum + tx.amount, 0),
-    [monthTxs]
+    [searched]
   );
 
   const groups = useMemo<DayGroup[]>(() => {
@@ -87,13 +102,20 @@ export default function HistoryScreen() {
       <ScrollView
         style={styles.screen}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
       <View style={styles.header}>
         <Text style={text.h1}>History</Text>
         <MonthSwitcher month={month} onChange={setMonth} />
       </View>
-      <Text style={styles.subtitle}>{monthLabel(month)}</Text>
+      <Text style={styles.subtitle}>
+        {searching ? 'Search results in all months' : monthLabel(month)}
+      </Text>
+
+      <View style={styles.searchWrap}>
+        <SearchInput value={query} onChange={setQuery} />
+      </View>
 
       <Card style={styles.summary}>
         <View style={styles.summaryItem}>
@@ -121,7 +143,7 @@ export default function HistoryScreen() {
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>ENTRIES</Text>
           <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit>
-            {monthTxs.length}
+            {searched.length}
           </Text>
         </View>
       </Card>
@@ -142,15 +164,23 @@ export default function HistoryScreen() {
       {groups.length === 0 ? (
         <Card style={styles.emptyCard}>
           <EmptyState
-            emoji={filter === 'income' ? '💸' : '🧾'}
-            title={monthTxs.length === 0 ? 'No entries this month' : 'Nothing in this filter'}
-            body={
-              monthTxs.length === 0
-                ? 'Add an expense or income entry to see it here.'
-                : 'Try another filter or month.'
+            emoji={searching ? '🔍' : filter === 'income' ? '💸' : '🧾'}
+            title={
+              searching
+                ? 'No matching entries'
+                : monthTxs.length === 0
+                  ? 'No entries this month'
+                  : 'Nothing in this filter'
             }
-            actionLabel={monthTxs.length === 0 ? 'Add entry' : undefined}
-            onAction={monthTxs.length === 0 ? openAdd : undefined}
+            body={
+              searching
+                ? 'Try another name or amount.'
+                : monthTxs.length === 0
+                  ? 'Add an expense or income entry to see it here.'
+                  : 'Try another filter or month.'
+            }
+            actionLabel={!searching && monthTxs.length === 0 ? 'Add entry' : undefined}
+            onAction={!searching && monthTxs.length === 0 ? openAdd : undefined}
           />
         </Card>
       ) : (
@@ -203,6 +233,9 @@ const styles = StyleSheet.create({
     ...text.small,
     marginTop: 8,
     marginLeft: 2,
+  },
+  searchWrap: {
+    marginTop: 12,
   },
   summary: {
     flexDirection: 'row',

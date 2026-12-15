@@ -1,13 +1,14 @@
 import { router } from 'expo-router';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Card, EmptyState, Label } from '../components/ui';
+import { Button, Card, EmptyState, Label, SearchInput } from '../components/ui';
 import { getCategory } from '../lib/categories';
 import { dayLabel } from '../lib/dates';
 import { formatMoney, getCurrency } from '../lib/money';
-import { frequencyLabel, monthlyTotal, upcoming } from '../lib/recurring';
+import { frequencyLabel, monthlyTotal } from '../lib/recurring';
+import { matchesSearch } from '../lib/search';
 import { useStore } from '../lib/store';
 import { colors, fonts, radius, text } from '../theme';
 
@@ -16,7 +17,17 @@ export default function RecurringScreen() {
   const { recurring, settings, markRecurringPaid } = useStore();
   const currency = getCurrency(settings.currency);
 
-  const items = useMemo(() => upcoming(recurring, 400), [recurring]);
+  const [query, setQuery] = useState('');
+
+  // Every saved payment, soonest first.
+  const items = useMemo(
+    () => [...recurring].sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1)),
+    [recurring]
+  );
+  const shown = useMemo(
+    () => items.filter((item) => matchesSearch(query, [item.name], item.amount)),
+    [items, query]
+  );
   const monthly = useMemo(() => monthlyTotal(recurring), [recurring]);
 
   return (
@@ -38,6 +49,7 @@ export default function RecurringScreen() {
 
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <Card style={styles.summary}>
@@ -74,6 +86,8 @@ export default function RecurringScreen() {
           </View>
         </Card>
 
+        {items.length > 0 ? <SearchInput value={query} onChange={setQuery} /> : null}
+
         {items.length === 0 ? (
           <Card style={styles.card}>
             <EmptyState
@@ -84,9 +98,17 @@ export default function RecurringScreen() {
               onAction={() => router.push('/recurring-form')}
             />
           </Card>
+        ) : shown.length === 0 ? (
+          <Card style={styles.card}>
+            <EmptyState
+              emoji="🔍"
+              title="No matching payments"
+              body="Try another name or amount."
+            />
+          </Card>
         ) : (
           <Card style={styles.listCard}>
-            {items.map((item, index) => {
+            {shown.map((item, index) => {
               const category = getCategory(item.categoryId);
               const late = item.nextDate < new Date().toISOString().slice(0, 10);
               return (

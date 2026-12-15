@@ -3,6 +3,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type StyleProp,
   type ViewStyle,
@@ -169,6 +170,43 @@ export function Segmented<T extends string>({
           </Pressable>
         );
       })}
+    </View>
+  );
+}
+
+export function SearchInput({
+  value,
+  onChange,
+  placeholder = 'Search by name or amount',
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <View style={styles.searchBox}>
+      <Text style={styles.searchIcon}>🔍</Text>
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={colors.faint}
+        style={styles.searchInput}
+        autoCapitalize="none"
+        autoCorrect={false}
+        returnKeyType="search"
+        accessibilityLabel={placeholder}
+      />
+      {value.length > 0 ? (
+        <Pressable
+          onPress={() => onChange('')}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Clear search"
+        >
+          <Text style={styles.searchClear}>✕</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -415,6 +453,30 @@ const styles = StyleSheet.create({
   },
   segmentLabelActive: {
     color: colors.text,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+  },
+  searchIcon: {
+    fontSize: 14,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    paddingVertical: 11,
+  },
+  searchClear: {
+    color: colors.dim,
+    fontSize: 14,
+    fontWeight: '700',
   },
   button: {
     flexDirection: 'row',
