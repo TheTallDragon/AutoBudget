@@ -2,7 +2,30 @@ import { addDays, addMonths, daysUntil } from './dates';
 import type { Recurring, Settings, Tx } from './types';
 
 export function advanceDate(date: string, frequency: Recurring['frequency']): string {
-  return frequency === 'weekly' ? addDays(date, 7) : addMonths(date, 1);
+  switch (frequency) {
+    case 'weekly':
+      return addDays(date, 7);
+    case 'biweekly':
+      return addDays(date, 14);
+    case 'yearly':
+      return addMonths(date, 12);
+    default:
+      return addMonths(date, 1);
+  }
+}
+
+/** Short label for a payment frequency, for example "Biweekly". */
+export function frequencyLabel(frequency: Recurring['frequency']): string {
+  switch (frequency) {
+    case 'weekly':
+      return 'Weekly';
+    case 'biweekly':
+      return 'Biweekly';
+    case 'yearly':
+      return 'Yearly';
+    default:
+      return 'Monthly';
+  }
 }
 
 /** True for a real calendar day like 2026-12-14. */
@@ -80,14 +103,28 @@ export function totalOf(items: Recurring[], type: Recurring['type']): number {
     .reduce((sum, item) => sum + item.amount, 0);
 }
 
+/** Average cost of one payment in a month, in minor units. */
+function monthlyShare(item: Recurring): number {
+  switch (item.frequency) {
+    case 'weekly':
+      return (item.amount * 52) / 12;
+    case 'biweekly':
+      return (item.amount * 26) / 12;
+    case 'yearly':
+      return item.amount / 12;
+    default:
+      return item.amount;
+  }
+}
+
 export function monthlyTotal(items: Recurring[]): { out: number; in: number } {
   const out = items
     .filter((item) => item.type === 'expense')
-    .reduce((sum, item) => sum + (item.frequency === 'weekly' ? item.amount * 4 : item.amount), 0);
+    .reduce((sum, item) => sum + monthlyShare(item), 0);
   const incoming = items
     .filter((item) => item.type === 'income')
-    .reduce((sum, item) => sum + (item.frequency === 'weekly' ? item.amount * 4 : item.amount), 0);
-  return { out, in: incoming };
+    .reduce((sum, item) => sum + monthlyShare(item), 0);
+  return { out: Math.round(out), in: Math.round(incoming) };
 }
 
 /** True when an entry is counted in the balance shown on Home. */

@@ -7,7 +7,7 @@ import { Button, Card, EmptyState, Label } from '../components/ui';
 import { getCategory } from '../lib/categories';
 import { dayLabel } from '../lib/dates';
 import { formatMoney, getCurrency } from '../lib/money';
-import { monthlyTotal, upcoming } from '../lib/recurring';
+import { frequencyLabel, monthlyTotal, upcoming } from '../lib/recurring';
 import { useStore } from '../lib/store';
 import { colors, fonts, radius, text } from '../theme';
 
@@ -107,7 +107,7 @@ export default function RecurringScreen() {
                         {item.name}
                       </Text>
                       <Text style={[styles.itemMeta, late && { color: colors.danger }]}>
-                        {item.frequency === 'monthly' ? 'Monthly' : 'Weekly'} ·{' '}
+                        {frequencyLabel(item.frequency)} ·{' '}
                         {late ? 'overdue · ' : 'due '}
                         {dayLabel(item.nextDate)}
                       </Text>

@@ -90,7 +90,10 @@ function isRecurring(value: unknown): value is Recurring {
     typeof item.categoryId === 'string' &&
     typeof item.nextDate === 'string' &&
     isCalendarDay(item.nextDate) &&
-    (item.frequency === 'weekly' || item.frequency === 'monthly')
+    (item.frequency === 'weekly' ||
+      item.frequency === 'biweekly' ||
+      item.frequency === 'monthly' ||
+      item.frequency === 'yearly')
   );
 }
 

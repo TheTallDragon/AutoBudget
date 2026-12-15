@@ -28,7 +28,16 @@ const TYPES: { value: TxType; label: string }[] = [
 const FREQUENCIES: { value: Frequency; label: string }[] = [
   { value: 'monthly', label: 'Monthly' },
   { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Biweekly' },
+  { value: 'yearly', label: 'Yearly' },
 ];
+
+const EVERY: Record<Frequency, string> = {
+  weekly: 'Every 7 days',
+  biweekly: 'Every 2 weeks',
+  monthly: 'Every month',
+  yearly: 'Every year',
+};
 
 export default function RecurringFormScreen() {
   const insets = useSafeAreaInsets();
@@ -62,7 +71,7 @@ export default function RecurringFormScreen() {
   const canSave = cents !== null && name.trim().length > 0;
   const tone = type === 'income' ? text.credit : text.debit;
   const categories = categoriesFor(type);
-  const days = useMemo(() => upcomingDays(31), []);
+  const days = useMemo(() => upcomingDays(frequency === 'yearly' ? 366 : 31), [frequency]);
 
   function pickType(next: TxType) {
     setType(next);
@@ -217,7 +226,7 @@ export default function RecurringFormScreen() {
             </View>
           </ScrollView>
           <Text style={styles.hint}>
-            {frequency === 'monthly' ? 'Every month' : 'Every 7 days'} from this day. Amount:{' '}
+            {EVERY[frequency]} from this day. Amount:{' '}
             {cents ? (
               <Text style={[text.pixel, tone]}>{formatMoney(cents, currency.code)}</Text>
             ) : (

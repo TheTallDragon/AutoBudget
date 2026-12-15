@@ -48,7 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   balanceAt: 0,
 };
 
-export type Frequency = 'weekly' | 'monthly';
+export type Frequency = 'weekly' | 'biweekly' | 'monthly' | 'yearly';
 
 export type Recurring = {
   id: string;

@@ -30,8 +30,12 @@ type Obs = { date: string; amount: number; description: string; isNew: boolean }
 
 const WEEKLY_MIN = 5;
 const WEEKLY_MAX = 10;
+const BIWEEKLY_MIN = 12;
+const BIWEEKLY_MAX = 16;
 const MONTHLY_MIN = 23;
 const MONTHLY_MAX = 38;
+const YEARLY_MIN = 350;
+const YEARLY_MAX = 380;
 const DAY_MS = 86400000;
 
 function median(values: number[]): number {
@@ -64,16 +68,29 @@ function classify(dates: string[]): { frequency: Frequency; likely: boolean; det
   for (let index = 1; index < dates.length; index += 1) {
     gaps.push(daysBetween(dates[index - 1] ?? '', dates[index] ?? ''));
   }
-  const weekly = gaps.every((gap) => gap >= WEEKLY_MIN && gap <= WEEKLY_MAX);
-  const monthly = gaps.every((gap) => gap >= MONTHLY_MIN && gap <= MONTHLY_MAX);
+  const inRange = (min: number, max: number) => gaps.every((gap) => gap >= min && gap <= max);
   const times = `seen ${count} times`;
-  if (weekly) {
+  if (inRange(WEEKLY_MIN, WEEKLY_MAX)) {
     return { frequency: 'weekly', likely: true, detail: `Weekly · ${times}` };
   }
-  if (monthly) {
+  if (inRange(BIWEEKLY_MIN, BIWEEKLY_MAX)) {
+    return { frequency: 'biweekly', likely: true, detail: `Biweekly · ${times}` };
+  }
+  if (inRange(MONTHLY_MIN, MONTHLY_MAX)) {
     return { frequency: 'monthly', likely: true, detail: `Monthly · ${times}` };
   }
-  const frequency: Frequency = median(gaps) <= 14 ? 'weekly' : 'monthly';
+  if (inRange(YEARLY_MIN, YEARLY_MAX)) {
+    return { frequency: 'yearly', likely: true, detail: `Yearly · ${times}` };
+  }
+  const middle = median(gaps);
+  const frequency: Frequency =
+    middle <= 10
+      ? 'weekly'
+      : middle <= 18
+        ? 'biweekly'
+        : middle <= 60
+          ? 'monthly'
+          : 'yearly';
   return { frequency, likely: false, detail: `Seen ${count} times · dates are not regular` };
 }
 
