@@ -1,23 +1,28 @@
-import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useAudioPlayer } from 'expo-audio';
+import { router, useIsFocused } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import logo from '../../../assets/logo.png';
-import { TransactionRow } from '../../components/TransactionRow';
+import chaChingSound from '../../../assets/sounds/cha-ching.wav';
+import thunkSound from '../../../assets/sounds/thunk.wav';
+import { SwipeableTab } from '../../components/SwipeableTab';
 import {
   Card,
-  EmptyState,
   Label,
+  ListChart,
   MonthSwitcher,
   ProgressBar,
   SectionHeader,
+  type ListChartRow,
 } from '../../components/ui';
 import { getCategory, type Category } from '../../lib/categories';
 import {
   currentMonthKey,
   dayLabel,
   daysLeftInMonth,
+  daysUntil,
   monthKeyOf,
   monthLabel,
   shiftMonth,
@@ -26,16 +31,49 @@ import {
 import { formatMoney, getCurrency } from '../../lib/money';
 import { computeBalance, totalOf, upcoming } from '../../lib/recurring';
 import { useStore } from '../../lib/store';
-import type { Tx } from '../../lib/types';
-import { colors, radius } from '../../theme';
+import type { TxType } from '../../lib/types';
+import { useBalanceCount, type BalanceDirection } from '../../lib/use-balance-count';
+import { colors, fonts, radius, text } from '../../theme';
 
 type Breakdown = { category: Category; total: number };
 
+function makeChartRow({
+  key,
+  category,
+  title,
+  subtitle,
+  amount,
+  type,
+  onPress,
+}: {
+  key: string;
+  category: Category;
+  title: string;
+  subtitle: string;
+  amount: number;
+  type: TxType;
+  onPress: () => void;
+}): ListChartRow {
+  return {
+    key,
+    emoji: category.emoji,
+    color: category.color,
+    title,
+    subtitle,
+    amount,
+    income: type === 'income',
+    onPress,
+  };
+}
+
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
-  const { txs, settings, recurring } = useStore();
+  const focused = useIsFocused();
+  const { txs, settings, recurring, balancePulse } = useStore();
   const currency = getCurrency(settings.currency);
   const [month, setMonth] = useState(currentMonthKey());
+  const chaChing = useAudioPlayer(chaChingSound);
+  const thunk = useAudioPlayer(thunkSound);
 
   const monthTxs = useMemo(
     () => txs.filter((tx) => monthKeyOf(tx.date) === month),
@@ -59,6 +97,18 @@ export default function HomeScreen() {
     [txs, settings.openingBalance, settings.balanceDate, settings.balanceAt]
   );
 
+  const playBalanceSound = useCallback(
+    (direction: BalanceDirection) => {
+      const player = direction === 'credit' ? chaChing : thunk;
+      void player.seekTo(0).then(
+        () => player.play(),
+        () => player.play()
+      );
+    },
+    [chaChing, thunk]
+  );
+  const shownBalance = useBalanceCount(balance, balancePulse, focused, playBalanceSound);
+
   const budget = settings.budget;
   const hasBudget = budget > 0;
   const remaining = budget - spent;
@@ -66,7 +116,11 @@ export default function HomeScreen() {
   const daysLeft = daysLeftInMonth(month);
   const perDay = hasBudget && remaining > 0 && daysLeft > 0 ? Math.round(remaining / daysLeft) : 0;
 
-  const due = useMemo(() => upcoming(recurring, 30), [recurring]);
+  const upcomingAll = useMemo(() => upcoming(recurring, 400), [recurring]);
+  const due = useMemo(
+    () => upcomingAll.filter((item) => daysUntil(item.nextDate) <= 30),
+    [upcomingAll]
+  );
   const dueOut = totalOf(due, 'expense');
   const dueIn = totalOf(due, 'income');
 
@@ -84,15 +138,52 @@ export default function HomeScreen() {
       .slice(0, 4);
   }, [monthTxs]);
 
-  const recent = monthTxs.slice(0, 4);
-  const isFutureMonth = month > currentMonthKey();
+  // Newest entries for the selected month, including recurring payments the app logged for you.
+  const recentActivity = useMemo<ListChartRow[]>(
+    () =>
+      monthTxs.slice(0, 4).map((tx) => {
+        const category = getCategory(tx.categoryId);
+        return makeChartRow({
+          key: tx.id,
+          category,
+          title: tx.note || category.name,
+          subtitle:
+            tx.source === 'recurring'
+              ? `${category.name} · Recurring · ${dayLabel(tx.date)}`
+              : `${category.name} · ${dayLabel(tx.date)}`,
+          amount: tx.amount,
+          type: tx.type,
+          onPress: () => router.push({ pathname: '/add', params: { id: tx.id } }),
+        });
+      }),
+    [monthTxs]
+  );
+
+  const upcomingActivity = useMemo<ListChartRow[]>(
+    () =>
+      upcomingAll.slice(0, 4).map((item) => {
+        const category = getCategory(item.categoryId);
+        const late = item.nextDate < todayISO();
+        return makeChartRow({
+          key: item.id,
+          category,
+          title: item.name,
+          subtitle: `${category.name} · ${late ? 'Overdue · ' : ''}${dayLabel(item.nextDate)}`,
+          amount: item.amount,
+          type: item.type,
+          onPress: () => router.push({ pathname: '/recurring-form', params: { id: item.id } }),
+        });
+      }),
+    [upcomingAll]
+  );
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
-      showsVerticalScrollIndicator={false}
-    >
+    <SwipeableTab>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.header}>
         <View style={styles.brand}>
           <Image source={logo} style={styles.logo} accessibilityIgnoresInvertColors />
@@ -120,11 +211,12 @@ export default function HomeScreen() {
           </Pressable>
         </View>
         <Text
+          testID="balance-value"
           style={[styles.balance, !balanceSet && { color: colors.faint }]}
           numberOfLines={1}
           adjustsFontSizeToFit
         >
-          {balanceSet ? formatMoney(balance, currency.code) : '—'}
+          {balanceSet ? formatMoney(shownBalance, currency.code) : '—'}
         </Text>
         <Text style={styles.balanceHint}>
           {balanceSet
@@ -155,7 +247,9 @@ export default function HomeScreen() {
         <View style={styles.heroTop}>
           <Label>LEFT TO SPEND · {monthLabel(month).split(' ')[0].toUpperCase()}</Label>
           {hasBudget ? (
-            <Text style={styles.heroOf}>of {formatMoney(budget, currency.code)}</Text>
+            <Text style={styles.heroOf}>
+              of <Text style={text.pixel}>{formatMoney(budget, currency.code)}</Text>
+            </Text>
           ) : null}
         </View>
         {hasBudget ? (
@@ -173,9 +267,15 @@ export default function HomeScreen() {
               height={8}
             />
             <Text style={styles.heroHint}>
-              {formatMoney(spent, currency.code)} spent · {daysLeft}{' '}
-              {daysLeft === 1 ? 'day' : 'days'} left
-              {perDay > 0 ? ` · ${formatMoney(perDay, currency.code)} per day` : ''}
+              <Text style={[text.pixel, text.debit]}>{formatMoney(spent, currency.code)}</Text>{' '}
+              spent ·{' '}
+              {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left
+              {perDay > 0 ? (
+                <Text>
+                  {' · '}
+                  <Text style={text.pixel}>{formatMoney(perDay, currency.code)}</Text> per day
+                </Text>
+              ) : null}
             </Text>
           </>
         ) : (
@@ -191,74 +291,59 @@ export default function HomeScreen() {
       </Card>
 
       <SectionHeader
-        title="Coming up"
-        actionLabel={recurring.length > 0 ? 'See all' : undefined}
-        onAction={recurring.length > 0 ? () => router.push('/recurring') : undefined}
+        title="Recent activity"
+        actionLabel={monthTxs.length > 0 ? 'See all' : 'Add'}
+        onAction={
+          monthTxs.length > 0 ? () => router.navigate('/history') : () => router.push('/add')
+        }
       />
-      <Card style={due.length === 0 ? styles.cardTight : undefined}>
-        {due.length === 0 ? (
-          recurring.length > 0 ? (
-            <Text style={[styles.muted, styles.nothingDue]}>
-              Nothing due in the next 30 days.
+      <Card style={styles.chartCard}>
+        <ListChart
+          rows={recentActivity}
+          currency={settings.currency}
+          empty={
+            month === currentMonthKey()
+              ? 'No activity yet. Add an entry or import a bank statement.'
+              : `No entries in ${monthLabel(month)}.`
+          }
+        />
+      </Card>
+
+      <SectionHeader
+        title="Upcoming activity"
+        actionLabel={recurring.length > 0 ? 'See all' : 'Add'}
+        onAction={
+          recurring.length > 0
+            ? () => router.push('/recurring')
+            : () => router.push('/recurring-form')
+        }
+      />
+      <Card style={styles.chartCard}>
+        <ListChart
+          rows={upcomingActivity}
+          currency={settings.currency}
+          empty={
+            recurring.length === 0
+              ? 'No upcoming payments yet. Add rent, phone or streaming to see what is due next.'
+              : 'No upcoming payments.'
+          }
+        />
+        {due.length > 0 ? (
+          <View style={styles.chartFooter}>
+            <Text style={styles.chartFooterText}>
+              Next 30 days: out{' '}
+              <Text style={[text.pixel, text.debit]}>
+                {formatMoney(dueOut, currency.code)}
+              </Text>
+              {dueIn > 0 ? (
+                <Text style={text.credit}>
+                  {' · in '}
+                  <Text style={text.pixel}>{formatMoney(dueIn, currency.code)}</Text>
+                </Text>
+              ) : null}
             </Text>
-          ) : (
-            <Pressable
-              onPress={() => router.push('/recurring-form')}
-              style={({ pressed }) => [styles.addRecurring, pressed && { opacity: 0.7 }]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.addRecurringTitle}>Add your recurring payments</Text>
-              <Text style={styles.addRecurringBody}>
-                Rent, phone, streaming. The app shows what is due next.
-              </Text>
-              <Text style={styles.addRecurringLink}>+ New recurring payment</Text>
-            </Pressable>
-          )
-        ) : (
-          <>
-            {due.slice(0, 3).map((item, index) => {
-              const category = getCategory(item.categoryId);
-              const late = item.nextDate < todayISO();
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => router.push({ pathname: '/recurring-form', params: { id: item.id } })}
-                  style={({ pressed }) => [
-                    styles.dueRow,
-                    index > 0 && styles.dueBorder,
-                    pressed && { opacity: 0.6 },
-                  ]}
-                  accessibilityRole="button"
-                >
-                  <View style={[styles.badge, { backgroundColor: `${category.color}22` }]}>
-                    <Text style={styles.badgeEmoji}>{category.emoji}</Text>
-                  </View>
-                  <View style={styles.dueMiddle}>
-                    <Text style={styles.dueName} numberOfLines={1}>
-                      {item.name}
-                    </Text>
-                    <Text style={[styles.dueWhen, late && { color: colors.danger }]}>
-                      {late ? 'Overdue · ' : ''}
-                      {dayLabel(item.nextDate)}
-                    </Text>
-                  </View>
-                  <Text
-                    style={[styles.dueAmount, item.type === 'income' && { color: colors.accent }]}
-                  >
-                    {item.type === 'income' ? '+' : '-'}
-                    {formatMoney(item.amount, currency.code)}
-                  </Text>
-                </Pressable>
-              );
-            })}
-            <View style={styles.dueFooter}>
-              <Text style={styles.dueFooterText}>
-                Next 30 days: out {formatMoney(dueOut, currency.code)}
-                {dueIn > 0 ? ` · in ${formatMoney(dueIn, currency.code)}` : ''}
-              </Text>
-            </View>
-          </>
-        )}
+          </View>
+        ) : null}
       </Card>
 
       <SectionHeader title="Where it went" />
@@ -294,33 +379,6 @@ export default function HomeScreen() {
         )}
       </Card>
 
-      <SectionHeader
-        title="Recent"
-        actionLabel={monthTxs.length > 0 ? 'See all' : undefined}
-        onAction={monthTxs.length > 0 ? () => router.navigate('/history') : undefined}
-      />
-      <Card style={recent.length === 0 ? styles.cardTight : undefined}>
-        {recent.length === 0 ? (
-          <EmptyState
-            emoji={isFutureMonth ? '📅' : '🧾'}
-            title={isFutureMonth ? 'Nothing yet for this month' : 'Start tracking your money'}
-            body="Add an entry, or import a bank statement to load a whole month."
-            actionLabel="Add entry"
-            onAction={() => router.push('/add')}
-          />
-        ) : (
-          recent.map((tx: Tx, index) => (
-            <View key={tx.id} style={index > 0 ? styles.rowBorder : undefined}>
-              <TransactionRow
-                tx={tx}
-                currency={settings.currency}
-                onPress={() => router.push({ pathname: '/add', params: { id: tx.id } })}
-              />
-            </View>
-          ))
-        )}
-      </Card>
-
       <View style={styles.footerSpace} />
       <View style={styles.footerLinks}>
         <Pressable onPress={() => setMonth(shiftMonth(month, -1))} hitSlop={6}>
@@ -331,7 +389,8 @@ export default function HomeScreen() {
           <Text style={styles.footerLink}>Import a statement</Text>
         </Pressable>
       </View>
-    </ScrollView>
+      </ScrollView>
+    </SwipeableTab>
   );
 }
 
@@ -401,7 +460,8 @@ const styles = StyleSheet.create({
     fontSize: 42,
     fontWeight: '700',
     color: colors.text,
-    letterSpacing: -1.6,
+    letterSpacing: 0,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   balanceHint: {
@@ -457,7 +517,8 @@ const styles = StyleSheet.create({
     fontSize: 30,
     fontWeight: '700',
     color: colors.text,
-    letterSpacing: -1,
+    letterSpacing: 0,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   heroHint: {
@@ -491,82 +552,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
   },
-  nothingDue: {
-    paddingVertical: 14,
-    paddingHorizontal: 2,
-  },
-  cardTight: {
+  chartCard: {
     paddingVertical: 4,
+    paddingHorizontal: 16,
   },
-  addRecurring: {
-    paddingVertical: 14,
-    paddingHorizontal: 4,
-    gap: 4,
-  },
-  addRecurringTitle: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  addRecurringBody: {
-    color: colors.dim,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  addRecurringLink: {
-    color: colors.accent,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 6,
-  },
-  dueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-  },
-  dueBorder: {
+  chartFooter: {
     borderTopWidth: 1,
     borderTopColor: colors.border,
+    paddingTop: 8,
+    paddingBottom: 6,
+    marginTop: 2,
   },
-  badge: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeEmoji: {
-    fontSize: 17,
-  },
-  dueMiddle: {
-    flex: 1,
-    gap: 3,
-  },
-  dueName: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  dueWhen: {
+  chartFooterText: {
     color: colors.faint,
     fontSize: 12,
-  },
-  dueAmount: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  dueFooter: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 9,
-    marginTop: 4,
-  },
-  dueFooterText: {
-    color: colors.faint,
-    fontSize: 11,
   },
   breakdownRow: {
     flexDirection: 'row',
@@ -596,13 +595,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   breakdownAmount: {
-    color: colors.dim,
-    fontSize: 13,
+    color: colors.debit,
+    fontSize: 14,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
-  },
-  rowBorder: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
   },
   footerSpace: {
     height: 18,

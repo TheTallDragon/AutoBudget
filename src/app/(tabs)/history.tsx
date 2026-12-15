@@ -3,13 +3,14 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SwipeableTab } from '../../components/SwipeableTab';
 import { TransactionRow } from '../../components/TransactionRow';
 import { Card, EmptyState, MonthSwitcher, Segmented } from '../../components/ui';
 import { currentMonthKey, dayLabel, monthKeyOf, monthLabel } from '../../lib/dates';
 import { formatMoney, getCurrency } from '../../lib/money';
 import { useStore } from '../../lib/store';
 import type { Tx, TxType } from '../../lib/types';
-import { colors, text } from '../../theme';
+import { colors, fonts, text } from '../../theme';
 
 type Filter = 'all' | TxType;
 
@@ -80,11 +81,12 @@ export default function HistoryScreen() {
   }, [filtered]);
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
-      showsVerticalScrollIndicator={false}
-    >
+    <SwipeableTab>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.header}>
         <Text style={text.h1}>History</Text>
         <MonthSwitcher month={month} onChange={setMonth} />
@@ -94,19 +96,31 @@ export default function HistoryScreen() {
       <Card style={styles.summary}>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>SPENT</Text>
-          <Text style={styles.summaryValue}>{formatMoney(spent, currency.code)}</Text>
+          <Text
+            style={[styles.summaryValue, text.debit]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {formatMoney(spent, currency.code)}
+          </Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>RECEIVED</Text>
-          <Text style={[styles.summaryValue, { color: colors.accent }]}>
+          <Text
+            style={[styles.summaryValue, text.credit]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
             {formatMoney(income, currency.code)}
           </Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>ENTRIES</Text>
-          <Text style={styles.summaryValue}>{monthTxs.length}</Text>
+          <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit>
+            {monthTxs.length}
+          </Text>
         </View>
       </Card>
 
@@ -164,7 +178,8 @@ export default function HistoryScreen() {
       )}
 
       <View style={styles.footerSpace} />
-    </ScrollView>
+      </ScrollView>
+    </SwipeableTab>
   );
 }
 
@@ -210,9 +225,10 @@ const styles = StyleSheet.create({
     color: colors.faint,
   },
   summaryValue: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: colors.text,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   importLink: {
@@ -261,8 +277,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   groupTotal: {
-    color: colors.faint,
-    fontSize: 12,
+    color: colors.debit,
+    fontSize: 13,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   groupCard: {

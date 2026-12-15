@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -9,7 +9,10 @@ import {
 } from 'react-native';
 
 import { currentMonthKey, shiftMonth, shortMonthLabel } from '../lib/dates';
-import { colors, radius, text } from '../theme';
+import { formatMoney } from '../lib/money';
+import type { CurrencyCode } from '../lib/types';
+import { colors, fonts, radius, text } from '../theme';
+import { MonthPickerModal } from './MonthPicker';
 
 export function Card({
   children,
@@ -62,6 +65,77 @@ export function SectionHeader({
           <Text style={styles.sectionAction}>{actionLabel}</Text>
         </Pressable>
       ) : null}
+    </View>
+  );
+}
+
+export type ListChartRow = {
+  key: string;
+  emoji: string;
+  color: string;
+  title: string;
+  subtitle: string;
+  /** Amount in minor units, always positive. */
+  amount: number;
+  income?: boolean;
+  onPress: () => void;
+};
+
+/**
+ * A small list chart: a few rows, each with an amount and a bar sized against
+ * the largest amount in the list.
+ */
+export function ListChart({
+  rows,
+  currency,
+  empty,
+}: {
+  rows: ListChartRow[];
+  currency: CurrencyCode;
+  empty: string;
+}) {
+  if (rows.length === 0) {
+    return <Text style={styles.chartEmpty}>{empty}</Text>;
+  }
+  const largest = rows.reduce((top, row) => Math.max(top, row.amount), 0);
+  return (
+    <View>
+      {rows.map((row, index) => {
+        const share = row.amount > 0 && largest > 0 ? Math.max(0.06, row.amount / largest) : 0;
+        const sign = row.income ? '+' : '-';
+        return (
+          <Pressable
+            key={row.key}
+            onPress={row.onPress}
+            style={({ pressed }) => [
+              styles.chartRow,
+              index > 0 && styles.chartBorder,
+              pressed && { opacity: 0.6 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`${row.title}, ${row.subtitle}, ${sign}${formatMoney(row.amount, currency)}`}
+          >
+            <View style={[styles.chartBadge, { backgroundColor: `${row.color}22` }]}>
+              <Text style={styles.chartEmoji}>{row.emoji}</Text>
+            </View>
+            <View style={styles.chartBody}>
+              <View style={styles.chartTop}>
+                <Text style={styles.chartTitle} numberOfLines={1}>
+                  {row.title}
+                </Text>
+                <Text style={[styles.chartAmount, row.income && styles.chartAmountIncome]}>
+                  {sign}
+                  {formatMoney(row.amount, currency)}
+                </Text>
+              </View>
+              <Text style={styles.chartSubtitle} numberOfLines={1}>
+                {row.subtitle}
+              </Text>
+              <ProgressBar progress={share} color={row.color} height={4} />
+            </View>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -172,30 +246,56 @@ export function MonthSwitcher({
   month: string;
   onChange: (month: string) => void;
 }) {
-  const canGoForward = month < currentMonthKey();
+  const current = currentMonthKey();
+  const canGoForward = month < current;
+  const [open, setOpen] = useState(false);
+
   return (
-    <View style={styles.switcher}>
-      <Pressable
-        onPress={() => onChange(shiftMonth(month, -1))}
-        hitSlop={10}
-        style={styles.switchButton}
-        accessibilityRole="button"
-        accessibilityLabel="Previous month"
-      >
-        <Text style={styles.chevron}>‹</Text>
-      </Pressable>
-      <Text style={styles.switchLabel}>{shortMonthLabel(month)}</Text>
-      <Pressable
-        onPress={() => onChange(shiftMonth(month, 1))}
-        disabled={!canGoForward}
-        hitSlop={10}
-        style={[styles.switchButton, !canGoForward && { opacity: 0.25 }]}
-        accessibilityRole="button"
-        accessibilityLabel="Next month"
-      >
-        <Text style={styles.chevron}>›</Text>
-      </Pressable>
-    </View>
+    <>
+      <View style={styles.switcher}>
+        <Pressable
+          onPress={() => onChange(shiftMonth(month, -1))}
+          hitSlop={10}
+          style={styles.switchButton}
+          accessibilityRole="button"
+          accessibilityLabel="Previous month"
+        >
+          <Text style={styles.chevron}>‹</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setOpen(true)}
+          hitSlop={8}
+          style={styles.switchLabelButton}
+          accessibilityRole="button"
+          accessibilityLabel={`Choose month, ${shortMonthLabel(month)}`}
+        >
+          <Text style={styles.switchLabel}>{shortMonthLabel(month)}</Text>
+          <Text style={styles.switchCaret}>▾</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => onChange(shiftMonth(month, 1))}
+          disabled={!canGoForward}
+          hitSlop={10}
+          style={[styles.switchButton, !canGoForward && { opacity: 0.25 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Next month"
+        >
+          <Text style={styles.chevron}>›</Text>
+        </Pressable>
+      </View>
+
+      {open ? (
+        <MonthPickerModal
+          month={month}
+          current={current}
+          onChoose={(next) => {
+            onChange(next);
+            setOpen(false);
+          }}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -232,6 +332,62 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: 13,
     fontWeight: '600',
+  },
+  chartRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+  },
+  chartBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  chartBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chartEmoji: {
+    fontSize: 15,
+  },
+  chartBody: {
+    flex: 1,
+    gap: 3,
+  },
+  chartTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  chartTitle: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  chartAmount: {
+    color: colors.debit,
+    fontSize: 15,
+    fontWeight: '600',
+    fontFamily: fonts.pixel,
+    fontVariant: ['tabular-nums'],
+  },
+  chartAmountIncome: {
+    color: colors.credit,
+  },
+  chartSubtitle: {
+    color: colors.faint,
+    fontSize: 11,
+  },
+  chartEmpty: {
+    color: colors.dim,
+    fontSize: 12,
+    lineHeight: 18,
+    paddingVertical: 10,
   },
   segmented: {
     flexDirection: 'row',
@@ -341,11 +497,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  switchLabelButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 70,
+    gap: 3,
+  },
   switchLabel: {
     color: colors.text,
     fontSize: 13,
     fontWeight: '600',
-    minWidth: 62,
-    textAlign: 'center',
+  },
+  switchCaret: {
+    color: colors.faint,
+    fontSize: 9,
+    marginTop: 2,
   },
 });

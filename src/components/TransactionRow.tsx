@@ -34,7 +34,7 @@ export function TransactionRow({
           {tx.note ? category.name : income ? 'Income' : 'Expense'}
         </Text>
       </View>
-      <Text style={[styles.amount, income && styles.amountIncome]}>
+      <Text style={[styles.amount, income && styles.amountIncome]} numberOfLines={1}>
         {income ? '+' : '-'}
         {formatMoney(tx.amount, currency)}
       </Text>
@@ -74,9 +74,9 @@ const styles = StyleSheet.create({
   },
   amount: {
     ...text.amount,
-    color: colors.text,
+    color: colors.debit,
   },
   amountIncome: {
-    color: colors.accent,
+    color: colors.credit,
   },
 });

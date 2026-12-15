@@ -1,5 +1,5 @@
 import { addDays, addMonths, daysUntil } from './dates';
-import type { Recurring, Tx } from './types';
+import type { Recurring, Settings, Tx } from './types';
 
 export function advanceDate(date: string, frequency: Recurring['frequency']): string {
   return frequency === 'weekly' ? addDays(date, 7) : addMonths(date, 1);
@@ -90,6 +90,20 @@ export function monthlyTotal(items: Recurring[]): { out: number; in: number } {
   return { out, in: incoming };
 }
 
+/** True when an entry is counted in the balance shown on Home. */
+export function affectsBalance(
+  tx: Pick<Tx, 'date' | 'createdAt'>,
+  settings: Pick<Settings, 'balanceDate' | 'balanceAt'>
+): boolean {
+  if (!settings.balanceDate) {
+    return true;
+  }
+  if (tx.date > settings.balanceDate) {
+    return true;
+  }
+  return tx.date === settings.balanceDate && tx.createdAt > settings.balanceAt;
+}
+
 /**
  * Balance saved on `balanceDate`, changed by entries recorded after it was saved.
  * Older entries are already part of the number the user typed in.
@@ -101,16 +115,9 @@ export function computeBalance(
   balanceAt: number
 ): number {
   return txs.reduce((total, tx) => {
-    const signed = tx.type === 'income' ? tx.amount : -tx.amount;
-    if (!balanceDate) {
-      return total + signed;
+    if (!affectsBalance(tx, { balanceDate, balanceAt })) {
+      return total;
     }
-    if (tx.date > balanceDate) {
-      return total + signed;
-    }
-    if (tx.date === balanceDate && tx.createdAt > balanceAt) {
-      return total + signed;
-    }
-    return total;
+    return total + (tx.type === 'income' ? tx.amount : -tx.amount);
   }, openingBalance);
 }

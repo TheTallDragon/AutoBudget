@@ -9,7 +9,7 @@ import { dayLabel } from '../lib/dates';
 import { formatMoney, getCurrency } from '../lib/money';
 import { monthlyTotal, upcoming } from '../lib/recurring';
 import { useStore } from '../lib/store';
-import { colors, radius, text } from '../theme';
+import { colors, fonts, radius, text } from '../theme';
 
 export default function RecurringScreen() {
   const insets = useSafeAreaInsets();
@@ -45,19 +45,31 @@ export default function RecurringScreen() {
           <View style={styles.summaryRow}>
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Bills</Text>
-              <Text style={styles.summaryValue}>{formatMoney(monthly.out, currency.code)}</Text>
+              <Text
+                style={[styles.summaryValue, { color: colors.debit }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {formatMoney(monthly.out, currency.code)}
+              </Text>
             </View>
             <View style={styles.summaryDivider} />
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Money in</Text>
-              <Text style={[styles.summaryValue, { color: colors.accent }]}>
+              <Text
+                style={[styles.summaryValue, { color: colors.credit }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
                 {formatMoney(monthly.in, currency.code)}
               </Text>
             </View>
             <View style={styles.summaryDivider} />
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Items</Text>
-              <Text style={styles.summaryValue}>{recurring.length}</Text>
+              <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit>
+                {recurring.length}
+              </Text>
             </View>
           </View>
         </Card>
@@ -103,8 +115,9 @@ export default function RecurringScreen() {
                     <Text
                       style={[
                         styles.itemAmount,
-                        item.type === 'income' && { color: colors.accent },
+                        item.type === 'income' ? text.credit : text.debit,
                       ]}
+                      numberOfLines={1}
                     >
                       {item.type === 'income' ? '+' : '-'}
                       {formatMoney(item.amount, currency.code)}
@@ -199,6 +212,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 15,
     fontWeight: '700',
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   card: {
@@ -243,9 +257,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   itemAmount: {
-    color: colors.text,
-    fontSize: 14,
+    color: colors.debit,
+    fontSize: 15,
     fontWeight: '600',
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   paid: {

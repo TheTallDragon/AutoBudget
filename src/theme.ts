@@ -1,4 +1,4 @@
-import type { TextStyle } from 'react-native';
+import { Platform, type TextStyle } from 'react-native';
 
 export const colors = {
   bg: '#0A0D12',
@@ -11,9 +11,18 @@ export const colors = {
   accent: '#3DDC97',
   accentInk: '#062015',
   accentSoft: 'rgba(61, 220, 151, 0.14)',
+  credit: '#3DDC97',
+  debit: '#FF6B6B',
   danger: '#FF7A85',
   dangerSoft: 'rgba(255, 122, 133, 0.12)',
   white: '#FFFFFF',
+};
+
+export const fonts = {
+  /** Pixel font for money and other numbers (16-bit game look). */
+  pixel:
+    Platform.select({ web: 'PixelifySans, system-ui', default: 'PixelifySans' }) ??
+    'PixelifySans',
 };
 
 export const radius = {
@@ -50,16 +59,28 @@ export const text = {
     color: colors.dim,
     letterSpacing: 1,
   } as TextStyle,
+  pixel: {
+    fontFamily: fonts.pixel,
+    fontVariant: ['tabular-nums'],
+  } as TextStyle,
+  credit: {
+    color: colors.credit,
+  } as TextStyle,
+  debit: {
+    color: colors.debit,
+  } as TextStyle,
   money: {
     fontSize: 40,
     fontWeight: '700',
     color: colors.text,
-    letterSpacing: -1.5,
+    letterSpacing: 0,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   } as TextStyle,
   amount: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '600',
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   } as TextStyle,
 };

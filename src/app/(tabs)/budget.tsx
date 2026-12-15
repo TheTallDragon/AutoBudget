@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SwipeableTab } from '../../components/SwipeableTab';
 import { Button, Card, Label, ProgressBar } from '../../components/ui';
 import {
   currentMonthKey,
@@ -27,7 +28,7 @@ import {
   parseSignedAmount,
 } from '../../lib/money';
 import { useStore } from '../../lib/store';
-import { colors, radius, text } from '../../theme';
+import { colors, fonts, radius, text } from '../../theme';
 
 type DraftEdit = { base: string; value: string } | null;
 
@@ -98,12 +99,13 @@ export default function BudgetScreen() {
   }
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-    >
+    <SwipeableTab>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
       <Text style={text.h1}>Budget</Text>
       <Text style={styles.subtitle}>Your balance and your monthly limit.</Text>
 
@@ -187,11 +189,23 @@ export default function BudgetScreen() {
               color={remaining < 0 ? colors.danger : colors.accent}
             />
             <Text style={styles.hint}>
-              {formatMoney(spent, currency.code)} spent of{' '}
-              {formatMoney(settings.budget, currency.code)} in {monthLabel(month)}.
-              {remaining < 0
-                ? ` You are ${formatMoney(Math.abs(remaining), currency.code)} over.`
-                : ` ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left.`}
+              <Text style={[text.pixel, text.debit]}>
+                {formatMoney(spent, currency.code)}
+              </Text>{' '}
+              spent of{' '}
+              <Text style={text.pixel}>{formatMoney(settings.budget, currency.code)}</Text> in{' '}
+              {monthLabel(month)}.
+              {remaining < 0 ? (
+                <Text>
+                  {' '}You are{' '}
+                  <Text style={[text.pixel, text.debit]}>
+                    {formatMoney(Math.abs(remaining), currency.code)}
+                  </Text>{' '}
+                  over.
+                </Text>
+              ) : (
+                ` ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left.`
+              )}
             </Text>
             {perDay === 0 && remaining > 0 ? (
               <Text style={styles.hint}>The month is over, so there is no daily rate.</Text>
@@ -231,7 +245,8 @@ export default function BudgetScreen() {
       </Card>
 
       <View style={styles.footerSpace} />
-    </ScrollView>
+      </ScrollView>
+    </SwipeableTab>
   );
 }
 
@@ -274,6 +289,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 26,
     fontWeight: '700',
+    fontFamily: fonts.pixel,
     paddingVertical: 4,
     fontVariant: ['tabular-nums'],
   },
@@ -291,7 +307,8 @@ const styles = StyleSheet.create({
     fontSize: 30,
     fontWeight: '700',
     color: colors.text,
-    letterSpacing: -1,
+    letterSpacing: 0,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   perDay: {

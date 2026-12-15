@@ -8,7 +8,19 @@
     "scheme": "autobudget",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0A0D12",
-    "plugins": ["expo-router", "./plugins/withReleaseSigning"],
+    "plugins": [
+      "expo-router",
+      "./plugins/withReleaseSigning",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.thetalldragon.autobudget",
@@ -17,7 +29,9 @@
     "android": {
       "package": "com.thetalldragon.autobudget",
       "versionCode": 1,
-      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
       "predictiveBackGestureEnabled": false,
       "adaptiveIcon": {
         "backgroundColor": "#0A0D12",

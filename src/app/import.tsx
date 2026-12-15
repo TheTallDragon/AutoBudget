@@ -28,7 +28,7 @@ import { dayLabel, monthKeyOf } from '../lib/dates';
 import { formatMoney, getCurrency } from '../lib/money';
 import { detectRecurring, type RecurringCandidate } from '../lib/recurring-detect';
 import { useStore } from '../lib/store';
-import { colors, radius, text } from '../theme';
+import { colors, fonts, radius, text } from '../theme';
 
 type Field = 'date' | 'description' | 'amount' | 'debit' | 'credit';
 
@@ -364,11 +364,12 @@ export default function ImportScreen() {
                 <Stat
                   label="MONEY OUT"
                   value={formatMoney(preview.debits, currency.code)}
+                  tone="debit"
                 />
                 <Stat
                   label="MONEY IN"
                   value={formatMoney(preview.credits, currency.code)}
-                  tone="income"
+                  tone="credit"
                 />
               </View>
               <Text style={styles.meta}>
@@ -414,7 +415,7 @@ export default function ImportScreen() {
                     <Text
                       style={[
                         styles.rowAmount,
-                        row.type === 'income' && { color: colors.accent },
+                        row.type === 'income' ? text.credit : text.debit,
                       ]}
                     >
                       {row.type === 'income' ? '+' : '-'}
@@ -471,7 +472,7 @@ export default function ImportScreen() {
                       <Text
                         style={[
                           styles.recAmount,
-                          item.type === 'income' && { color: colors.accent },
+                          item.type === 'income' ? text.credit : text.debit,
                         ]}
                       >
                         {item.type === 'income' ? '+' : '-'}
@@ -568,7 +569,10 @@ export default function ImportScreen() {
                   </Text>
                   <Text style={styles.meta}>
                     {item.added} added · {item.matched} matched ·{' '}
-                    {formatMoney(item.debits, currency.code)} out
+                    <Text style={[text.pixel, text.debit]}>
+                      {formatMoney(item.debits, currency.code)}
+                    </Text>{' '}
+                    out
                   </Text>
                 </View>
                 <Text style={styles.statementMonth}>{item.month}</Text>
@@ -581,12 +585,16 @@ export default function ImportScreen() {
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: string; tone?: 'income' }) {
+function Stat({ label, value, tone }: { label: string; value: string; tone?: 'credit' | 'debit' }) {
   return (
     <View style={styles.stat}>
       <Text style={styles.statLabel}>{label}</Text>
       <Text
-        style={[styles.statValue, tone === 'income' && { color: colors.accent }]}
+        style={[
+          styles.statValue,
+          tone === 'credit' && text.credit,
+          tone === 'debit' && text.debit,
+        ]}
         numberOfLines={1}
         adjustsFontSizeToFit
       >
@@ -702,9 +710,10 @@ const styles = StyleSheet.create({
     color: colors.faint,
   },
   statValue: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
     color: colors.text,
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   row: {
@@ -726,9 +735,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   rowAmount: {
-    color: colors.text,
-    fontSize: 13,
+    color: colors.debit,
+    fontSize: 14,
     fontWeight: '600',
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   recRow: {
@@ -775,9 +785,10 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   recAmount: {
-    color: colors.text,
-    fontSize: 13,
+    color: colors.debit,
+    fontSize: 14,
     fontWeight: '600',
+    fontFamily: fonts.pixel,
     fontVariant: ['tabular-nums'],
   },
   columnsToggle: {

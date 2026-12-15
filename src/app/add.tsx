@@ -18,7 +18,7 @@ import { dayLabel, dayNumber, recentDays, todayISO, weekdayShort } from '../lib/
 import { centsToInput, formatMoney, getCurrency, parseAmount } from '../lib/money';
 import { useStore } from '../lib/store';
 import type { TxType } from '../lib/types';
-import { colors, radius, text } from '../theme';
+import { colors, fonts, radius, text } from '../theme';
 
 const TYPES: { value: TxType; label: string }[] = [
   { value: 'expense', label: 'Expense' },
@@ -49,6 +49,7 @@ export default function AddScreen() {
   const categories = categoriesFor(type);
   const cents = parseAmount(amount);
   const canSave = cents !== null && categoryId.length > 0;
+  const tone = type === 'income' ? text.credit : text.debit;
 
   const days = useMemo(() => {
     const list = recentDays(14);
@@ -107,7 +108,7 @@ export default function AddScreen() {
         <Segmented options={TYPES} value={type} onChange={pickType} />
 
         <View style={styles.amountBox}>
-          <Text style={styles.currencySymbol}>{currency.symbol}</Text>
+          <Text style={[styles.currencySymbol, tone]}>{currency.symbol}</Text>
           <TextInput
             value={amount}
             onChangeText={setAmount}
@@ -115,7 +116,7 @@ export default function AddScreen() {
             placeholderTextColor={colors.faint}
             keyboardType="decimal-pad"
             inputMode="decimal"
-            style={styles.amountInput}
+            style={[styles.amountInput, tone]}
             maxLength={12}
             accessibilityLabel="Amount"
           />
@@ -286,7 +287,8 @@ const styles = StyleSheet.create({
     fontSize: 52,
     fontWeight: '700',
     color: colors.text,
-    letterSpacing: -2,
+    letterSpacing: 0,
+    fontFamily: fonts.pixel,
     minWidth: 90,
     maxWidth: 280,
     textAlign: 'center',
@@ -362,6 +364,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     color: colors.text,
+    fontFamily: fonts.pixel,
   },
   dayTextActive: {
     color: colors.accentInk,

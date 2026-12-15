@@ -13,7 +13,7 @@ import { AppState, View } from 'react-native';
 import { colors } from '../theme';
 import { todayISO } from './dates';
 import { CURRENCIES } from './money';
-import { advanceDate, isCalendarDay, planDueRecurring } from './recurring';
+import { affectsBalance, advanceDate, isCalendarDay, planDueRecurring } from './recurring';
 import {
   DEFAULT_SETTINGS,
   type CurrencyCode,
@@ -38,6 +38,8 @@ type StoreValue = {
   settings: Settings;
   recurring: Recurring[];
   statements: Statement[];
+  /** Goes up when a new credit or debit changes the balance shown on Home. */
+  balancePulse: number;
   addTx: (input: NewTx) => void;
   updateTx: (id: string, input: NewTx) => void;
   deleteTx: (id: string) => void;
@@ -181,12 +183,28 @@ function postDueRecurring(
   return { recurring, txs: created };
 }
 
+/** Net change to the Home balance from these entries, in minor units. */
+function balanceDelta(entries: Tx[], settings: Settings): number {
+  return entries.reduce((sum, tx) => {
+    if (!affectsBalance(tx, settings)) {
+      return sum;
+    }
+    return sum + (tx.type === 'income' ? tx.amount : -tx.amount);
+  }, 0);
+}
+
+/** True when new entries change the balance the user can see on Home. */
+function changesShownBalance(entries: Tx[], settings: Settings): boolean {
+  return settings.balanceDate !== '' && balanceDelta(entries, settings) !== 0;
+}
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [txs, setTxs] = useState<Tx[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [recurring, setRecurring] = useState<Recurring[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
+  const [balancePulse, setBalancePulse] = useState(0);
   // Every write goes through saveState, which updates this ref in the same step.
   // Actions in one tap (for example import + save recurring) then build on each other.
   const latest = useRef<{ txs: Tx[]; recurring: Recurring[] }>({ txs: [], recurring: [] });
@@ -203,6 +221,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setRecurring(nextRecurring);
     }
   }, []);
+
+  /** Tell Home to count the balance when new entries change the shown balance. */
+  const pulseFor = useCallback(
+    (entries: Tx[]) => {
+      if (changesShownBalance(entries, settings)) {
+        setBalancePulse((count) => count + 1);
+      }
+    },
+    [settings]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -273,7 +301,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       txs: sortTxs([...settled.txs, ...current.txs]),
       recurring: settled.recurring,
     });
-  }, [saveState]);
+    pulseFor(settled.txs);
+  }, [saveState, pulseFor]);
 
   // Check when the app comes back to the screen and when the day changes while it is open.
   useEffect(() => {
@@ -294,8 +323,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (input: NewTx) => {
       const tx: Tx = { ...input, id: makeId(), createdAt: Date.now() };
       saveState({ txs: sortTxs([tx, ...latest.current.txs]) });
+      pulseFor([tx]);
     },
-    [saveState]
+    [saveState, pulseFor]
   );
 
   const updateTx = useCallback(
@@ -330,8 +360,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setStatements((list) =>
         [{ ...statement, id: makeId(), importedAt: now }, ...list].slice(0, 12)
       );
+      pulseFor(created);
     },
-    [saveState]
+    [saveState, pulseFor]
   );
 
   // Save a changed recurring list, and log entries for items due on or before today.
@@ -345,8 +376,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ? { txs: sortTxs([...settled.txs, ...current.txs]) }
           : {}),
       });
+      pulseFor(settled.txs);
     },
-    [saveState]
+    [saveState, pulseFor]
   );
 
   const addRecurring = useCallback(
@@ -395,8 +427,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         item.id === id ? { ...item, nextDate: advanceDate(item.nextDate, item.frequency) } : item
       );
       saveState({ txs: sortTxs([tx, ...current.txs]), recurring: nextRecurring });
+      pulseFor([tx]);
     },
-    [saveState]
+    [saveState, pulseFor]
   );
 
   const setBudget = useCallback((minor: number) => {
@@ -429,6 +462,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       settings,
       recurring,
       statements,
+      balancePulse,
       addTx,
       updateTx,
       deleteTx,
@@ -448,6 +482,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       settings,
       recurring,
       statements,
+      balancePulse,
       addTx,
       updateTx,
       deleteTx,

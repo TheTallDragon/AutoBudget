@@ -13,6 +13,8 @@ const MONTHS = [
   'December',
 ];
 
+export const SHORT_MONTHS = MONTHS.map((month) => month.slice(0, 3));
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const pad = (value: number): string => String(value).padStart(2, '0');

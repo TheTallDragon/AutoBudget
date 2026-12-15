@@ -18,7 +18,7 @@ import { dayNumber, todayISO, upcomingDays, weekdayShort } from '../lib/dates';
 import { centsToInput, formatMoney, getCurrency, parseAmount } from '../lib/money';
 import { useStore } from '../lib/store';
 import type { Frequency, TxType } from '../lib/types';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius, text } from '../theme';
 
 const TYPES: { value: TxType; label: string }[] = [
   { value: 'expense', label: 'Bill' },
@@ -60,6 +60,7 @@ export default function RecurringFormScreen() {
 
   const cents = parseAmount(amount);
   const canSave = cents !== null && name.trim().length > 0;
+  const tone = type === 'income' ? text.credit : text.debit;
   const categories = categoriesFor(type);
   const days = useMemo(() => upcomingDays(31), []);
 
@@ -135,7 +136,7 @@ export default function RecurringFormScreen() {
         <View style={styles.field}>
           <Label>AMOUNT</Label>
           <View style={styles.amountRow}>
-            <Text style={styles.symbol}>{currency.symbol}</Text>
+            <Text style={[styles.symbol, tone]}>{currency.symbol}</Text>
             <TextInput
               value={amount}
               onChangeText={setAmount}
@@ -143,7 +144,7 @@ export default function RecurringFormScreen() {
               placeholderTextColor={colors.faint}
               keyboardType="decimal-pad"
               inputMode="decimal"
-              style={styles.amountInput}
+              style={[styles.amountInput, tone]}
               maxLength={12}
               accessibilityLabel="Amount"
             />
@@ -217,8 +218,12 @@ export default function RecurringFormScreen() {
           </ScrollView>
           <Text style={styles.hint}>
             {frequency === 'monthly' ? 'Every month' : 'Every 7 days'} from this day. Amount:{' '}
-            {cents ? formatMoney(cents, currency.code) : '—'}. The app logs it on each due
-            day.
+            {cents ? (
+              <Text style={[text.pixel, tone]}>{formatMoney(cents, currency.code)}</Text>
+            ) : (
+              '—'
+            )}
+            . The app logs it on each due day.
           </Text>
         </View>
 
@@ -320,6 +325,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 24,
     fontWeight: '700',
+    fontFamily: fonts.pixel,
     paddingVertical: 12,
     fontVariant: ['tabular-nums'],
   },
@@ -386,6 +392,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     color: colors.text,
+    fontFamily: fonts.pixel,
   },
   dayTextActive: {
     color: colors.accentInk,
