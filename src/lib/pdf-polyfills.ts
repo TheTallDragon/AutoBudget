@@ -17,10 +17,14 @@ type EncoderLike = {
   encode(input?: string): Uint8Array;
 };
 
+type CloneOptions = { transfer?: unknown[] };
+
+type CloneFunction = <T>(value: T, options?: CloneOptions | null) => T;
+
 type GlobalWithPdfApis = {
   TextDecoder?: new (encoding?: string, options?: DecodeOptions) => DecoderLike;
   TextEncoder?: new () => EncoderLike;
-  structuredClone?: <T>(value: T, options?: { transfer?: unknown[] }) => T;
+  structuredClone?: CloneFunction;
   navigator?: { platform: string; userAgent: string };
 };
 
@@ -320,9 +324,12 @@ function cloneValue<T>(value: T, seen: Map<object, unknown>): T {
   }
 
   if (value instanceof Error) {
-    const copy = new Error(value.message);
+    const copy = new Error(value.message) as Error & Record<string, unknown>;
     copy.name = value.name;
     seen.set(object, copy);
+    for (const key of Object.keys(value)) {
+      copy[key] = cloneValue((value as unknown as Record<string, unknown>)[key], seen);
+    }
     return copy as unknown as T;
   }
 
@@ -334,6 +341,33 @@ function cloneValue<T>(value: T, seen: Map<object, unknown>): T {
   return copy as unknown as T;
 }
 
+type MarkedClone = CloneFunction & { __pdfCloneSafe?: boolean };
+
+/**
+ * PDF.js sends messages with `structuredClone(value, null)`. Expo's phone polyfill
+ * throws on a null second argument, which stops the PDF reader. Replace it with a
+ * version that accepts null and falls back to our own clone when needed.
+ */
+function installStructuredClone(scope: GlobalWithPdfApis): void {
+  const existing = scope.structuredClone as MarkedClone | undefined;
+  if (existing?.__pdfCloneSafe) {
+    return;
+  }
+  const fallback = <T>(value: T): T => cloneValue(value, new Map<object, unknown>());
+  let wrapper: MarkedClone = fallback;
+  if (typeof existing === 'function') {
+    wrapper = <T>(value: T, options?: CloneOptions | null): T => {
+      try {
+        return existing(value, options == null ? undefined : options);
+      } catch {
+        return fallback(value);
+      }
+    };
+  }
+  wrapper.__pdfCloneSafe = true;
+  scope.structuredClone = wrapper;
+}
+
 /** Add the browser APIs that PDF.js expects on Hermes. Safe to call more than once. */
 export function ensurePdfGlobals(): void {
   const scope = globalThis as unknown as GlobalWithPdfApis;
@@ -343,9 +377,7 @@ export function ensurePdfGlobals(): void {
   if (typeof scope.TextEncoder === 'undefined') {
     scope.TextEncoder = FallbackTextEncoder;
   }
-  if (typeof scope.structuredClone === 'undefined') {
-    scope.structuredClone = <T>(value: T) => cloneValue(value, new Map<object, unknown>());
-  }
+  installStructuredClone(scope);
   if (typeof scope.navigator === 'undefined') {
     scope.navigator = { platform: '', userAgent: '' };
   }

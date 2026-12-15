@@ -25,6 +25,41 @@ type SmartExtract = {
 
 type PageProgress = (pagesRead: number, totalPages: number) => void;
 
+/** Stop waiting on PDF.js after this time and try the small reader instead. */
+const PDF_READ_TIMEOUT_MS = 45_000;
+const TIMEOUT_MESSAGE = 'The PDF reader took too long to answer.';
+
+/** One time limit for the whole PDF.js read, so a slow PDF cannot stall for minutes. */
+class ReadDeadline {
+  private end: number;
+
+  constructor(ms: number) {
+    this.end = Date.now() + ms;
+  }
+
+  async run<T>(work: Promise<T>): Promise<T> {
+    const ms = this.end - Date.now();
+    if (ms <= 0) {
+      throw new Error(TIMEOUT_MESSAGE);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(TIMEOUT_MESSAGE)), ms);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new ReadDeadline(ms).run(promise);
+}
+
 function itemsToLines(pages: SmartItem[][]): string[] {
   const lines: string[] = [];
 
@@ -70,14 +105,20 @@ export async function extractPdfLinesSmart(
     // Hermes lacks TextDecoder and TextEncoder. Add them before PDF.js loads.
     ensurePdfGlobals();
     // Load PDF.js only when a PDF is picked, so the app starts quickly.
+    const deadline = new ReadDeadline(PDF_READ_TIMEOUT_MS);
     const { getDocumentProxy } = await import('unpdf');
-    const pdf = await getDocumentProxy(new Uint8Array(data));
+    const pdf = await deadline.run(getDocumentProxy(new Uint8Array(data)));
     try {
       const totalPages = pdf.numPages;
+      if (onPage) {
+        // Show the page count while the first page is still loading.
+        onPage(0, totalPages);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
       const pages: SmartItem[][] = [];
       for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
-        const page = await pdf.getPage(pageNumber);
-        const content = await page.getTextContent();
+        const page = await deadline.run(pdf.getPage(pageNumber));
+        const content = await deadline.run(page.getTextContent());
         const items: SmartItem[] = [];
         for (const item of content.items) {
           if (!('str' in item) || item.str.trim() === '') continue;
@@ -110,7 +151,7 @@ export async function extractPdfLinesSmart(
         };
       }
     } finally {
-      await pdf.loadingTask.destroy();
+      await withTimeout(pdf.loadingTask.destroy(), 5000).catch(() => undefined);
     }
   } catch (error) {
     // Use the small reader below.

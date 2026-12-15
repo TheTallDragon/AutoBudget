@@ -381,7 +381,7 @@ export default function ImportScreen() {
       setPreview(null);
       const detail =
         extract.reader === 'basic' && extract.error
-          ? ` The PDF reader could not start: ${extract.error.slice(0, 180)}`
+          ? ` The PDF reader failed: ${extract.error.slice(0, 180)}`
           : '';
       setError(
         `No transactions were found in this PDF.${detail} If the file is a scan (a picture), the app cannot read it. Export a CSV from your bank instead.`
@@ -464,7 +464,7 @@ export default function ImportScreen() {
           if (rows.length === 0) {
             throw new Error(
               extract.reader === 'basic' && extract.error
-                ? `Could not start the PDF reader: ${extract.error.slice(0, 160)}`
+                ? `The PDF reader failed: ${extract.error.slice(0, 160)}`
                 : 'No transactions were found in this PDF.'
             );
           }
