@@ -1,5 +1,94 @@
-import { addDays, addMonths, daysUntil } from './dates';
-import type { Recurring, Settings, Tx } from './types';
+import { addDays, addMonths, daysUntil, monthKeyOf } from './dates';
+import type { Frequency, Recurring, Settings, Tx } from './types';
+
+export const FREQUENCIES: { value: Frequency; label: string }[] = [
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Biweekly' },
+  { value: 'yearly', label: 'Yearly' },
+];
+
+/** True for a real calendar day like 2026-12-14. */
+export function isCalendarDay(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    return false;
+  }
+  const [year, month, day] = iso.split('-').map(Number);
+  if (year === undefined || month === undefined || day === undefined) {
+    return false;
+  }
+  const date = new Date(year, month - 1, day);
+  return (
+    date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+  );
+}
+
+/** First due day after `today` when the series starts on `start`, for example an entry date. */
+export function firstDueAfter(start: string, frequency: Frequency, today: string): string {
+  let next = advanceDate(start, frequency);
+  let guard = 0;
+  while (next <= today && guard < 600) {
+    const after = advanceDate(next, frequency);
+    if (after <= next) {
+      break;
+    }
+    next = after;
+    guard += 1;
+  }
+  return next;
+}
+
+/** Due days of a recurring item that fall in the given month (YYYY-MM), soonest first. */
+export function occurrencesInMonth(
+  item: Pick<Recurring, 'nextDate' | 'frequency'>,
+  month: string
+): string[] {
+  const dates: string[] = [];
+  if (!isCalendarDay(item.nextDate)) {
+    return dates;
+  }
+  let next = item.nextDate;
+  let guard = 0;
+  while (monthKeyOf(next) < month && guard < 600) {
+    const after = advanceDate(next, item.frequency);
+    if (after <= next) {
+      return [];
+    }
+    next = after;
+    guard += 1;
+  }
+  while (monthKeyOf(next) === month && guard < 600) {
+    dates.push(next);
+    const after = advanceDate(next, item.frequency);
+    if (after <= next) {
+      break;
+    }
+    next = after;
+    guard += 1;
+  }
+  return dates;
+}
+
+/** Total planned recurring money out and in for one month (YYYY-MM). */
+export function plannedInMonth(
+  items: Recurring[],
+  month: string
+): { out: number; in: number } {
+  let out = 0;
+  let incoming = 0;
+  for (const item of items) {
+    const count = occurrencesInMonth(item, month).length;
+    if (count === 0) {
+      continue;
+    }
+    if (item.type === 'expense') {
+      out += item.amount * count;
+    } else {
+      incoming += item.amount * count;
+    }
+  }
+  return { out, in: incoming };
+}
 
 export function advanceDate(date: string, frequency: Recurring['frequency']): string {
   switch (frequency) {
@@ -26,21 +115,6 @@ export function frequencyLabel(frequency: Recurring['frequency']): string {
     default:
       return 'Monthly';
   }
-}
-
-/** True for a real calendar day like 2026-12-14. */
-export function isCalendarDay(iso: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
-    return false;
-  }
-  const [year, month, day] = iso.split('-').map(Number);
-  if (year === undefined || month === undefined || day === undefined) {
-    return false;
-  }
-  const date = new Date(year, month - 1, day);
-  return (
-    date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
-  );
 }
 
 /**

@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   Pressable,
@@ -11,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SwipeableTab } from '../../components/SwipeableTab';
 import { Button, Card, Label, ProgressBar } from '../../components/ui';
+import { getCategory } from '../../lib/categories';
 import {
   currentMonthKey,
   dayLabel,
@@ -27,6 +29,7 @@ import {
   parseAmount,
   parseSignedAmount,
 } from '../../lib/money';
+import { frequencyLabel, plannedInMonth } from '../../lib/recurring';
 import { useStore } from '../../lib/store';
 import { colors, fonts, radius, text } from '../../theme';
 
@@ -34,7 +37,7 @@ type DraftEdit = { base: string; value: string } | null;
 
 export default function BudgetScreen() {
   const insets = useSafeAreaInsets();
-  const { txs, settings, setBudget, setCurrency, setBalance } = useStore();
+  const { txs, settings, recurring, setBudget, setCurrency, setBalance } = useStore();
   const currency = getCurrency(settings.currency);
 
   // A typed draft belongs to one saved value. When that value changes (for example
@@ -61,8 +64,15 @@ export default function BudgetScreen() {
     [txs, month]
   );
 
+  // Saved recurring payments that are still due this month count as planned spending.
+  const planned = useMemo(() => plannedInMonth(recurring, month), [recurring, month]);
+  const plannedItems = useMemo(
+    () => [...recurring].sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1)),
+    [recurring]
+  );
+
   const hasBudget = settings.budget > 0;
-  const remaining = settings.budget - spent;
+  const remaining = settings.budget - spent - planned.out;
   const daysLeft = daysLeftInMonth(month);
   const perDay = remaining > 0 && daysLeft > 0 ? Math.round(remaining / daysLeft) : 0;
   const dirty = draft !== savedBudgetText;
@@ -176,6 +186,86 @@ export default function BudgetScreen() {
         />
       </Card>
 
+      <View style={styles.card}>
+        <Card style={styles.plannedCard}>
+          <View style={styles.plannedHeader}>
+            <Label>PLANNED RECURRING</Label>
+            <Pressable onPress={() => router.push('/recurring')} hitSlop={8}>
+              <Text style={styles.linkText}>Manage</Text>
+            </Pressable>
+          </View>
+          {plannedItems.length === 0 ? (
+            <>
+              <Text style={styles.hint}>
+                No recurring payments yet. Add one here, or tick Recurring when you add an entry.
+              </Text>
+              <Button
+                label="Add recurring payment"
+                variant="ghost"
+                onPress={() => router.push('/recurring-form')}
+              />
+            </>
+          ) : (
+            <>
+              <Text style={styles.hint}>
+                Planned for {monthLabel(month)}:{' '}
+                <Text style={[text.pixel, text.debit]}>
+                  {formatMoney(planned.out, currency.code)}
+                </Text>{' '}
+                out
+                {planned.in > 0 ? (
+                  <Text>
+                    {' · '}
+                    <Text style={[text.pixel, text.credit]}>
+                      {formatMoney(planned.in, currency.code)}
+                    </Text>{' '}
+                    in
+                  </Text>
+                ) : null}
+                . This is taken off your budget below.
+              </Text>
+              {plannedItems.map((item, index) => {
+                const category = getCategory(item.categoryId);
+                const income = item.type === 'income';
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() =>
+                      router.push({ pathname: '/recurring-form', params: { id: item.id } })
+                    }
+                    style={({ pressed }) => [
+                      styles.planRow,
+                      index > 0 && styles.planBorder,
+                      pressed && { opacity: 0.6 },
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <View style={[styles.planBadge, { backgroundColor: `${category.color}22` }]}>
+                      <Text style={styles.planEmoji}>{category.emoji}</Text>
+                    </View>
+                    <View style={styles.planInfo}>
+                      <Text style={styles.planName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.planMeta} numberOfLines={1}>
+                        {frequencyLabel(item.frequency)} · {dayLabel(item.nextDate)}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[styles.planAmount, income && { color: colors.credit }]}
+                      numberOfLines={1}
+                    >
+                      {income ? '+' : '-'}
+                      {formatMoney(item.amount, currency.code)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </>
+          )}
+        </Card>
+      </View>
+
       <Card style={styles.card}>
         <Label>TODAY</Label>
         {hasBudget ? (
@@ -185,14 +275,24 @@ export default function BudgetScreen() {
               <Text style={styles.perDay}> / day</Text>
             </Text>
             <ProgressBar
-              progress={settings.budget > 0 ? spent / settings.budget : 0}
+              progress={settings.budget > 0 ? (spent + planned.out) / settings.budget : 0}
               color={remaining < 0 ? colors.danger : colors.accent}
             />
             <Text style={styles.hint}>
               <Text style={[text.pixel, text.debit]}>
                 {formatMoney(spent, currency.code)}
               </Text>{' '}
-              spent of{' '}
+              spent
+              {planned.out > 0 ? (
+                <Text>
+                  {' '}+{' '}
+                  <Text style={[text.pixel, text.debit]}>
+                    {formatMoney(planned.out, currency.code)}
+                  </Text>{' '}
+                  planned
+                </Text>
+              ) : null}{' '}
+              of{' '}
               <Text style={text.pixel}>{formatMoney(settings.budget, currency.code)}</Text> in{' '}
               {monthLabel(month)}.
               {remaining < 0 ? (
@@ -267,6 +367,59 @@ const styles = StyleSheet.create({
   card: {
     marginTop: 16,
     gap: 10,
+  },
+  plannedCard: {
+    gap: 10,
+  },
+  plannedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  linkText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  planRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+  },
+  planBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  planBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  planEmoji: {
+    fontSize: 16,
+  },
+  planInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  planName: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  planMeta: {
+    color: colors.faint,
+    fontSize: 11,
+  },
+  planAmount: {
+    color: colors.debit,
+    fontSize: 14,
+    fontWeight: '600',
+    fontFamily: fonts.pixel,
+    fontVariant: ['tabular-nums'],
   },
   inputRow: {
     flexDirection: 'row',

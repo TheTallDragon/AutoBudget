@@ -16,6 +16,7 @@ import { Button, Label, Segmented } from '../components/ui';
 import { categoriesFor } from '../lib/categories';
 import { dayNumber, todayISO, upcomingDays, weekdayShort } from '../lib/dates';
 import { centsToInput, formatMoney, getCurrency, parseAmount } from '../lib/money';
+import { FREQUENCIES } from '../lib/recurring';
 import { useStore } from '../lib/store';
 import type { Frequency, TxType } from '../lib/types';
 import { colors, fonts, radius, text } from '../theme';
@@ -23,13 +24,6 @@ import { colors, fonts, radius, text } from '../theme';
 const TYPES: { value: TxType; label: string }[] = [
   { value: 'expense', label: 'Bill' },
   { value: 'income', label: 'Money in' },
-];
-
-const FREQUENCIES: { value: Frequency; label: string }[] = [
-  { value: 'monthly', label: 'Monthly' },
-  { value: 'weekly', label: 'Weekly' },
-  { value: 'biweekly', label: 'Biweekly' },
-  { value: 'yearly', label: 'Yearly' },
 ];
 
 const EVERY: Record<Frequency, string> = {

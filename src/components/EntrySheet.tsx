@@ -18,7 +18,7 @@ import {
 import { usePathname, router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { categoriesFor } from '../lib/categories';
+import { categoriesFor, getCategory } from '../lib/categories';
 import { dayLabel, dayNumber, recentDays, todayISO, weekdayShort } from '../lib/dates';
 import {
   EntrySheetContext,
@@ -26,8 +26,9 @@ import {
   type EntrySheetValue,
 } from '../lib/entry-sheet';
 import { centsToInput, formatMoney, getCurrency, parseAmount } from '../lib/money';
+import { firstDueAfter, FREQUENCIES } from '../lib/recurring';
 import { useStore } from '../lib/store';
-import type { TxType } from '../lib/types';
+import type { Frequency, TxType } from '../lib/types';
 import { colors, fonts, radius, text } from '../theme';
 import { Button, Label, Segmented } from './ui';
 
@@ -246,7 +247,7 @@ function EntryForm({
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const { txs, settings, addTx, updateTx, deleteTx } = useStore();
+  const { txs, settings, addTx, updateTx, deleteTx, addRecurring } = useStore();
   const currency = getCurrency(settings.currency);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const finishedRef = useRef(false);
@@ -267,6 +268,8 @@ function EntryForm({
   const [note, setNote] = useState(editing?.note ?? '');
   const [date, setDate] = useState(editing?.date ?? todayISO());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [makeRecurring, setMakeRecurring] = useState(false);
+  const [frequency, setFrequency] = useState<Frequency>('monthly');
 
   useEffect(
     () => () => {
@@ -320,6 +323,18 @@ function EntryForm({
       }
     } else {
       addTx(payload);
+      if (makeRecurring) {
+        const name = payload.note || getCategory(payload.categoryId).name;
+        addRecurring({
+          name,
+          amount: payload.amount,
+          type: payload.type,
+          categoryId: payload.categoryId,
+          frequency,
+          nextDate: firstDueAfter(payload.date, frequency, todayISO()),
+          note: name,
+        });
+      }
     }
     close();
   }
@@ -467,6 +482,38 @@ function EntryForm({
             accessibilityLabel="Note"
           />
         </View>
+
+        {!isEdit ? (
+          <View style={styles.section}>
+            <Label>RECURRING</Label>
+            <Pressable
+              onPress={() => setMakeRecurring((value) => !value)}
+              style={[styles.repeatRow, makeRecurring && styles.repeatRowOn]}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: makeRecurring }}
+              accessibilityLabel="Make this a recurring payment"
+            >
+              <View style={[styles.check, makeRecurring && styles.checkOn]}>
+                {makeRecurring ? <Text style={styles.checkMark}>✓</Text> : null}
+              </View>
+              <View style={styles.repeatBody}>
+                <Text style={styles.repeatTitle}>Make this a recurring payment</Text>
+                <Text style={styles.repeatHint}>
+                  It shows in Recurring and in the Budget tab as a planned payment.
+                </Text>
+              </View>
+            </Pressable>
+            {makeRecurring ? (
+              <>
+                <Segmented options={FREQUENCIES} value={frequency} onChange={setFrequency} />
+                <Text style={styles.repeatHint}>
+                  Next one on {dayLabel(firstDueAfter(date, frequency, todayISO()))}. The app
+                  adds each one on its due day.
+                </Text>
+              </>
+            ) : null}
+          </View>
+        ) : null}
 
         {isEdit ? (
           <View style={styles.deleteBox}>
@@ -696,6 +743,54 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     color: colors.text,
     fontSize: 15,
+  },
+  repeatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  repeatRowOn: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
+  },
+  check: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkOn: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accent,
+  },
+  checkMark: {
+    color: colors.accentInk,
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  repeatBody: {
+    flex: 1,
+    gap: 3,
+  },
+  repeatTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  repeatHint: {
+    color: colors.dim,
+    fontSize: 11,
+    lineHeight: 16,
   },
   deleteBox: {
     marginTop: 20,
