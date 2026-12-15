@@ -108,6 +108,59 @@ type PickedFile = {
   error?: string;
 };
 
+type ImportProgress = {
+  fileIndex: number;
+  fileCount: number;
+  fileName: string;
+  pagesRead: number;
+  pagesTotal: number;
+  failed: boolean;
+};
+
+function progressFraction(progress: ImportProgress): number {
+  if (progress.fileCount <= 0) {
+    return 0;
+  }
+  const pageFraction =
+    progress.pagesTotal > 0
+      ? Math.min(progress.pagesRead, progress.pagesTotal) / progress.pagesTotal
+      : 0;
+  const done = (progress.fileIndex + pageFraction) / progress.fileCount;
+  return Math.min(100, Math.max(0, Math.round(done * 100)));
+}
+
+function progressHeading(progress: ImportProgress): string {
+  if (progress.failed) {
+    return progress.fileCount === 1 ? 'FILE NOT READ' : 'FILES NOT READ';
+  }
+  if (progress.fileIndex >= progress.fileCount) {
+    return progress.fileCount === 1 ? 'FILE READ' : 'FILES READ';
+  }
+  return progress.fileCount === 1 ? 'READING FILE' : 'READING FILES';
+}
+
+function progressText(progress: ImportProgress): string {
+  if (progress.failed) {
+    return progress.fileCount === 1
+      ? `Could not read ${progress.fileName}.`
+      : `Could not read ${progress.fileCount} files.`;
+  }
+  if (progress.fileIndex >= progress.fileCount) {
+    return `Read ${progress.fileCount} ${progress.fileCount === 1 ? 'file' : 'files'}.`;
+  }
+  if (progress.pagesTotal > 0) {
+    const shownPage = Math.min(
+      progress.pagesRead + (progress.pagesRead < progress.pagesTotal ? 1 : 0),
+      progress.pagesTotal
+    );
+    return `Reading ${progress.fileName} · page ${shownPage} of ${progress.pagesTotal}`;
+  }
+  if (progress.fileCount > 1) {
+    return `Reading ${progress.fileName} · file ${progress.fileIndex + 1} of ${progress.fileCount}`;
+  }
+  return `Reading ${progress.fileName}`;
+}
+
 function emptyPreview(): ImportPreview {
   return {
     rows: [],
@@ -189,12 +242,14 @@ export default function ImportScreen() {
     skipped: number;
     balanceFound: boolean;
     pages?: number;
+    reader?: 'pdfjs' | 'basic';
   } | null>(null);
   const [dayFirst, setDayFirst] = useState(true);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [filename, setFilename] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [showColumns, setShowColumns] = useState(false);
   const [done, setDone] = useState<{
     added: number;
@@ -282,7 +337,32 @@ export default function ImportScreen() {
     setError('');
     setDone(null);
     setRecurringOverrides({});
-    const { extract, parsed } = await readPdfStatement(bytes);
+    setProgress({
+      fileIndex: 0,
+      fileCount: 1,
+      fileName: name,
+      pagesRead: 0,
+      pagesTotal: 0,
+      failed: false,
+    });
+    const { extract, parsed } = await readPdfStatement(bytes, (pagesRead, pagesTotal) => {
+      setProgress({
+        fileIndex: 0,
+        fileCount: 1,
+        fileName: name,
+        pagesRead,
+        pagesTotal,
+        failed: false,
+      });
+    });
+    setProgress({
+      fileIndex: 1,
+      fileCount: 1,
+      fileName: name,
+      pagesRead: 0,
+      pagesTotal: 0,
+      failed: parsed.rows.length === 0,
+    });
     setTable(null);
     setMap(null);
     setSource('pdf');
@@ -294,12 +374,17 @@ export default function ImportScreen() {
       skipped: parsed.skipped,
       balanceFound: parsed.balanceFound,
       pages: extract.pages,
+      reader: extract.reader,
     });
     setShowColumns(false);
     if (parsed.rows.length === 0) {
       setPreview(null);
+      const detail =
+        extract.reader === 'basic' && extract.error
+          ? ` The PDF reader could not start: ${extract.error.slice(0, 180)}`
+          : '';
       setError(
-        'No transactions were found in this PDF. If the file is a scan (a picture), the app cannot read it. Export a CSV from your bank instead.'
+        `No transactions were found in this PDF.${detail} If the file is a scan (a picture), the app cannot read it. Export a CSV from your bank instead.`
       );
       return;
     }
@@ -325,6 +410,14 @@ export default function ImportScreen() {
     setError('');
     setDone(null);
     setRecurringOverrides({});
+    setProgress({
+      fileIndex: 0,
+      fileCount: assets.length,
+      fileName: '',
+      pagesRead: 0,
+      pagesTotal: 0,
+      failed: false,
+    });
     const picked: PickedFile[] = [];
     const priorNew: Tx[] = [];
     const failures: string[] = [];
@@ -334,6 +427,14 @@ export default function ImportScreen() {
       if (!asset) continue;
       const name = asset.name || `statement ${index + 1}`;
       const isPdf = /\.pdf$/i.test(name) || asset.mimeType === 'application/pdf';
+      setProgress({
+        fileIndex: index,
+        fileCount: assets.length,
+        fileName: name,
+        pagesRead: 0,
+        pagesTotal: 0,
+        failed: false,
+      });
       try {
         let rows: StatementRow[] = [];
         let invalid = 0;
@@ -342,14 +443,30 @@ export default function ImportScreen() {
         let lines: number | undefined;
 
         if (isPdf) {
-          const { extract, parsed } = await readPdfStatement(await readAssetBytes(asset));
+          const { extract, parsed } = await readPdfStatement(
+            await readAssetBytes(asset),
+            (pagesRead, pagesTotal) => {
+              setProgress({
+                fileIndex: index,
+                fileCount: assets.length,
+                fileName: name,
+                pagesRead,
+                pagesTotal,
+                failed: false,
+              });
+            }
+          );
           rows = parsed.rows;
           invalid = parsed.skipped;
           dayFirst = parsed.dayFirst;
           pages = extract.pages;
           lines = extract.lines.length;
           if (rows.length === 0) {
-            throw new Error('No transactions were found in this PDF.');
+            throw new Error(
+              extract.reader === 'basic' && extract.error
+                ? `Could not start the PDF reader: ${extract.error.slice(0, 160)}`
+                : 'No transactions were found in this PDF.'
+            );
           }
         } else {
           const parsed = parseCsvForBatch(await readAssetText(asset));
@@ -389,10 +506,26 @@ export default function ImportScreen() {
           error: message,
         });
       }
+      setProgress({
+        fileIndex: index + 1,
+        fileCount: assets.length,
+        fileName: name,
+        pagesRead: 0,
+        pagesTotal: 0,
+        failed: false,
+      });
     }
 
     setFiles(picked);
     const good = picked.filter((file) => !file.error);
+    setProgress({
+      fileIndex: assets.length,
+      fileCount: assets.length,
+      fileName: '',
+      pagesRead: 0,
+      pagesTotal: 0,
+      failed: good.length === 0,
+    });
     if (good.length === 0) {
       setPreview(emptyPreview());
       setSource('batch');
@@ -417,6 +550,7 @@ export default function ImportScreen() {
 
   async function pickFile() {
     setBusy(true);
+    setProgress(null);
     setError('');
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -452,6 +586,7 @@ export default function ImportScreen() {
       await loadBatch(assets);
     } catch {
       clearPreview();
+      setProgress(null);
       setError('Could not read those files. Try CSV or PDF exports from your bank.');
     } finally {
       setBusy(false);
@@ -561,6 +696,7 @@ export default function ImportScreen() {
     preview !== null &&
     (source === 'batch' ? files.length > 0 : source === 'pdf' || (table !== null && map !== null));
   const canImport = preview !== null && (preview.fresh.length > 0 || chosenRecurring.length > 0);
+  const percent = progress ? progressFraction(progress) : 0;
 
   return (
     <View style={styles.screen}>
@@ -613,6 +749,35 @@ export default function ImportScreen() {
             />
           </Card>
         )}
+
+        {!done && progress ? (
+          <Card style={styles.card}>
+            <View style={styles.progressHeader}>
+              <Label>{progressHeading(progress)}</Label>
+              <Text style={styles.progressPercent}>{percent}%</Text>
+            </View>
+            <View
+              style={styles.progressTrack}
+              accessibilityRole="progressbar"
+              accessibilityLabel="Import progress"
+              accessibilityValue={{ min: 0, max: 100, now: percent }}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+            >
+              <View
+                style={[
+                  styles.progressFill,
+                  { width: `${percent}%` },
+                  progress.failed && styles.progressFillFailed,
+                ]}
+              />
+            </View>
+            <Text style={styles.meta} numberOfLines={1}>
+              {progressText(progress)}
+            </Text>
+          </Card>
+        ) : null}
 
         {error ? (
           <Card style={[styles.card, styles.errorCard]}>
@@ -964,6 +1129,31 @@ const styles = StyleSheet.create({
     color: colors.dim,
     fontSize: 13,
     lineHeight: 19,
+  },
+  progressHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  progressPercent: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cardAlt,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+  },
+  progressFillFailed: {
+    backgroundColor: colors.danger,
   },
   meta: {
     color: colors.faint,
