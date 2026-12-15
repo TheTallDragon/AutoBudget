@@ -1,5 +1,6 @@
 import type { NewTx, Tx, TxType } from './types';
 import type { StatementRow } from './csv';
+import { merchantKey } from './merchant';
 
 export type PreviewRow = StatementRow & {
   type: TxType;
@@ -81,9 +82,22 @@ function keyOf(date: string, amount: number, description: string): string {
   return `${date}|${amount}|${normalizeDescription(description)}`;
 }
 
+function dayNumber(iso: string): number {
+  const [year, month, day] = iso.split('-').map(Number);
+  if (year === undefined || month === undefined || day === undefined) {
+    return Number.NaN;
+  }
+  return Math.round(Date.UTC(year, month - 1, day) / 86400000);
+}
+
+/** Days apart that still count as the same payment for auto-logged recurring entries. */
+const AUTO_POSTED_DAY_GAP = 3;
+
 /**
  * Compare statement rows with recorded entries.
  * An entry counts as already recorded when the day, amount and description match.
+ * Entries the app logged from a recurring payment also match when the day is close,
+ * the amount is the same and the merchant words match (bank text often differs).
  */
 export function buildPreview(
   rows: StatementRow[],
@@ -92,11 +106,35 @@ export function buildPreview(
 ): ImportPreview {
   const recorded = new Set<string>();
   const recordedByAmount = new Set<string>();
+  const autoPosted: { key: string; signed: number; date: string; used: boolean }[] = [];
   for (const tx of existing) {
     const signed = tx.type === 'income' ? tx.amount : -tx.amount;
     recorded.add(keyOf(tx.date, signed, tx.note));
     recordedByAmount.add(`${tx.date}|${signed}`);
+    if (tx.source === 'recurring') {
+      autoPosted.push({ key: merchantKey(tx.note), signed, date: tx.date, used: false });
+    }
   }
+
+  const matchesAutoPosted = (date: string, signed: number, description: string): boolean => {
+    const rowKey = merchantKey(description);
+    if (rowKey === 'unknown') {
+      return false;
+    }
+    const rowDay = dayNumber(date);
+    const hit = autoPosted.find((entry) => {
+      if (entry.used || entry.signed !== signed || entry.key !== rowKey) {
+        return false;
+      }
+      const gap = Math.abs(dayNumber(entry.date) - rowDay);
+      return Number.isFinite(gap) && gap <= AUTO_POSTED_DAY_GAP;
+    });
+    if (!hit) {
+      return false;
+    }
+    hit.used = true;
+    return true;
+  };
 
   const preview: PreviewRow[] = [];
   const seen = new Set<string>();
@@ -108,7 +146,9 @@ export function buildPreview(
 
   for (const row of rows) {
     const key = keyOf(row.date, row.amount, row.description);
+    // Try the loose recurring match first so one auto-logged entry is only used once.
     const already =
+      matchesAutoPosted(row.date, row.amount, row.description) ||
       recorded.has(key) ||
       (recordedByAmount.has(`${row.date}|${row.amount}`) && row.description.length === 0);
     const duplicateInFile = seen.has(key);

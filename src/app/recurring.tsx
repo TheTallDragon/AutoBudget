@@ -114,9 +114,9 @@ export default function RecurringScreen() {
                     onPress={() => markRecurringPaid(item.id)}
                     style={({ pressed }) => [styles.paid, pressed && { opacity: 0.6 }]}
                     accessibilityRole="button"
-                    accessibilityLabel={`Mark ${item.name} paid`}
+                    accessibilityLabel={`Log ${item.name} early`}
                   >
-                    <Text style={styles.paidText}>Mark paid</Text>
+                    <Text style={styles.paidText}>Log early</Text>
                   </Pressable>
                 </View>
               );
@@ -125,8 +125,8 @@ export default function RecurringScreen() {
         )}
 
         <Text style={styles.hint}>
-          Each payment is logged for you on its due day. Mark paid logs it early, for
-          today, and moves the due date on.
+          Each payment is logged for you on its due day. Use Log early if you pay before
+          the due day: it adds an entry for today and moves the due date on.
         </Text>
         <Button label="Add recurring payment" onPress={() => router.push('/recurring-form')} />
       </ScrollView>

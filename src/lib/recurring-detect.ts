@@ -1,5 +1,6 @@
 import { dateFromISO, todayISO } from './dates';
 import { guessCategory, type PreviewRow } from './import';
+import { merchantKey } from './merchant';
 import { advanceDate } from './recurring';
 import type { Frequency, Recurring, Tx, TxType } from './types';
 
@@ -27,65 +28,11 @@ export type RecurringCandidate = {
 
 type Obs = { date: string; amount: number; description: string; isNew: boolean };
 
-const NOISE_WORDS = new Set([
-  'pos',
-  'card',
-  'debit',
-  'credit',
-  'purchase',
-  'payment',
-  'paym',
-  'direct',
-  'dd',
-  'visa',
-  'mastercard',
-  'contactless',
-  'com',
-  'co',
-  'net',
-  'org',
-  'io',
-  'www',
-  'ltd',
-  'limited',
-  'inc',
-  'llc',
-  'plc',
-  'gmbh',
-  'ref',
-  'txn',
-  'transaction',
-  'online',
-  'internet',
-  'gbp',
-  'usd',
-  'eur',
-  'uk',
-  'usa',
-]);
-
 const WEEKLY_MIN = 5;
 const WEEKLY_MAX = 10;
 const MONTHLY_MIN = 23;
 const MONTHLY_MAX = 38;
 const DAY_MS = 86400000;
-
-/** Lowercase name with store numbers, reference codes and filler words removed. */
-export function merchantKey(description: string): string {
-  // Letters and numbers from every script, so names like КИЇВСТАР or 東京ガス stay apart.
-  const tokens = description
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  const hasDigit = (token: string) => /\p{N}/u.test(token);
-  const words = tokens.filter((token) => !hasDigit(token) && token.length > 1);
-  // Tokens with digits are store numbers or reference codes (for example P123).
-  const kept = words.filter((token) => !NOISE_WORDS.has(token));
-  const key = (kept.length > 0 ? kept : words.length > 0 ? words : tokens).join(' ');
-  return key.slice(0, 40) || 'unknown';
-}
 
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);

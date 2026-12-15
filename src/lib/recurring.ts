@@ -5,26 +5,66 @@ export function advanceDate(date: string, frequency: Recurring['frequency']): st
   return frequency === 'weekly' ? addDays(date, 7) : addMonths(date, 1);
 }
 
+/** True for a real calendar day like 2026-12-14. */
+export function isCalendarDay(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    return false;
+  }
+  const [year, month, day] = iso.split('-').map(Number);
+  if (year === undefined || month === undefined || day === undefined) {
+    return false;
+  }
+  const date = new Date(year, month - 1, day);
+  return (
+    date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+  );
+}
+
 /**
  * Due dates of a recurring item up to and including `today`, oldest first.
  * Every missed week or month gets one date. `nextDate` is the first due date after today.
+ * A stored date that is not a real day gives no dates, so bad data cannot flood entries.
  */
 export function dueDates(
   item: Pick<Recurring, 'nextDate' | 'frequency'>,
   today: string
 ): { dates: string[]; nextDate: string } {
   const dates: string[] = [];
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(item.nextDate)) {
+  if (!isCalendarDay(item.nextDate) || !isCalendarDay(today)) {
     return { dates, nextDate: item.nextDate };
   }
   let next = item.nextDate;
   let guard = 0;
   while (next <= today && guard < 600) {
+    const after = advanceDate(next, item.frequency);
+    if (!isCalendarDay(after) || after <= next) {
+      return { dates: [], nextDate: item.nextDate };
+    }
     dates.push(next);
-    next = advanceDate(next, item.frequency);
+    next = after;
     guard += 1;
   }
   return { dates, nextDate: next };
+}
+
+/**
+ * Split recurring items into the ones that must be logged up to `today` and the
+ * updated list with next due dates moved on.
+ */
+export function planDueRecurring(
+  items: Recurring[],
+  today: string
+): { recurring: Recurring[]; due: { item: Recurring; dates: string[] }[] } {
+  const due: { item: Recurring; dates: string[] }[] = [];
+  const recurring = items.map((item) => {
+    const { dates, nextDate } = dueDates(item, today);
+    if (dates.length === 0) {
+      return item;
+    }
+    due.push({ item, dates });
+    return { ...item, nextDate };
+  });
+  return { recurring, due };
 }
 
 /** Recurring items due in the next `days` days, soonest first. Past due items come first. */
